@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Radius, Spacing, type ThemeColors } from '@/constants/theme';
+import { Fonts, Radius, Spacing, type ThemeColors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 type Variant = 'title' | 'heading' | 'body' | 'bodyStrong' | 'secondary' | 'caption';
@@ -21,7 +21,7 @@ export interface TextProps extends RNTextProps {
   color?: keyof ThemeColors;
 }
 
-/** The only text component: one typeface (system), a few sizes. */
+/** The only text component: one typeface (Sora, two weights), a few sizes. */
 export function Text({ variant = 'body', color, style, ...rest }: TextProps) {
   const theme = useTheme();
   const defaultColor = variant === 'secondary' || variant === 'caption' ? 'textSecondary' : 'text';
@@ -29,13 +29,22 @@ export function Text({ variant = 'body', color, style, ...rest }: TextProps) {
 }
 
 const textStyles = StyleSheet.create({
-  title: { fontSize: 30, lineHeight: 36, fontWeight: '700' },
-  heading: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  body: { fontSize: 16, lineHeight: 22 },
-  bodyStrong: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
-  secondary: { fontSize: 14, lineHeight: 20 },
-  caption: { fontSize: 13, lineHeight: 18 },
+  title: { fontFamily: Fonts.semibold, fontSize: 28, lineHeight: 36 },
+  heading: { fontFamily: Fonts.semibold, fontSize: 18, lineHeight: 26 },
+  body: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 24 },
+  bodyStrong: { fontFamily: Fonts.semibold, fontSize: 16, lineHeight: 24 },
+  secondary: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 21 },
+  caption: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17 },
 });
+
+/** Shared look of every text input: geometry and font here, colors from the theme. */
+export function useInputStyle() {
+  const theme = useTheme();
+  return [
+    styles.input,
+    { backgroundColor: theme.surface, borderColor: theme.controlBorder, color: theme.text },
+  ];
+}
 
 /** Tab screen container with a large title. */
 export function Screen({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
@@ -68,11 +77,12 @@ export function Button({ label, kind = 'primary', loading, disabled, style, ...r
     danger: theme.surface,
     plain: 'transparent',
   }[kind];
+  const borderColor = kind === 'secondary' || kind === 'danger' ? theme.border : 'transparent';
   const color = {
     primary: theme.onAccent,
     secondary: theme.text,
     danger: theme.danger,
-    plain: theme.accent,
+    plain: theme.accentText,
   }[kind];
 
   return (
@@ -83,7 +93,7 @@ export function Button({ label, kind = 'primary', loading, disabled, style, ...r
       hitSlop={kind === 'plain' ? 8 : undefined}
       style={({ pressed }) => [
         kind === 'plain' ? styles.plainButton : styles.button,
-        { backgroundColor: background, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
+        { backgroundColor: background, borderColor, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
         style,
       ]}
       {...rest}>
@@ -109,6 +119,14 @@ export function EmptyState({ title, body }: { title: string; body: string }) {
 }
 
 const styles = StyleSheet.create({
+  input: {
+    minHeight: 48,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.md,
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+  },
   screen: { flex: 1 },
   header: {
     flexDirection: 'row',
@@ -119,14 +137,15 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.sm,
   },
   button: {
-    minHeight: 48,
-    borderRadius: Radius.md,
-    paddingHorizontal: Spacing.md,
+    minHeight: 56,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.lg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   plainButton: { paddingVertical: Spacing.xs },
-  buttonLabel: { fontSize: 16, fontWeight: '600' },
+  buttonLabel: { fontFamily: Fonts.semibold, fontSize: 16, lineHeight: 24 },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: Spacing.md },
   empty: { padding: Spacing.xl, alignItems: 'center' },
   emptyBody: { textAlign: 'center', marginTop: Spacing.xs },
