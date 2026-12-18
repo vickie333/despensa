@@ -1,0 +1,17 @@
+# Adds an item to the pantry and checks it appears under "Use soon".
+appId: com.vickie333.despensa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+- tapOn: "Add"
+- tapOn:
+    id: "item-name"
+- inputText: "Avocado"
+- tapOn: "3 days"
+- tapOn:
+    id: "item-save"
+- assertVisible: "USE SOON"
+- assertVisible: "Avocado"

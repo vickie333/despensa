@@ -1,0 +1,16 @@
+# Swipes a row right and taps "Use 1": the quantity goes down by one.
+appId: com.vickie333.despensa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Bananas"
+    direction: DOWN
+- swipe:
+    from: "Bananas"
+    direction: RIGHT
+- tapOn: "Use one Bananas"
+- assertVisible: "7"

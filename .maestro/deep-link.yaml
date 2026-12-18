@@ -1,0 +1,10 @@
+# Opening despensa://shopping?add=... adds the item to the list.
+appId: com.vickie333.despensa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+- openLink: "despensa://shopping?add=Oranges&qty=6"
+- assertVisible: "Oranges"

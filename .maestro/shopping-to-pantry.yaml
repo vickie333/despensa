@@ -1,0 +1,21 @@
+# Quick-adds to the list, checks it off and moves it to the pantry.
+appId: com.vickie333.despensa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+- tapOn: "List"
+- tapOn:
+    id: "quick-add"
+- inputText: "Butter 2"
+- pressKey: Enter
+- tapOn: "Butter, 2"
+- tapOn:
+    id: "move-to-pantry"
+- assertNotVisible: "Butter"
+- tapOn: "Pantry"
+- scrollUntilVisible:
+    element: "Butter"
+    direction: DOWN
