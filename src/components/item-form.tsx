@@ -6,7 +6,7 @@ import { toIsoDate } from '@/domain/expiry';
 import type { Category, PantryItem, Unit } from '@/domain/types';
 import { useTheme } from '@/hooks/use-theme';
 
-import { Button, Text } from './ui';
+import { Button, Text, useInputStyle } from './ui';
 
 const UNITS: Unit[] = ['un', 'kg', 'g', 'L', 'ml'];
 const CATEGORIES: [Category, string][] = [
@@ -74,7 +74,7 @@ export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
 
-  const inputStyle = [styles.input, { backgroundColor: theme.surface, color: theme.text }];
+  const inputStyle = useInputStyle();
 
   const submit = async () => {
     const result = validateItem({ name, quantity, minQuantity, expiresOn });
@@ -204,11 +204,17 @@ function Choices<T extends string>({
             onPress={() => onChange(key)}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
+            hitSlop={{ top: 4, bottom: 4 }}
             style={[
               styles.choice,
-              { backgroundColor: selected ? theme.accent : theme.surface },
+              {
+                backgroundColor: selected ? theme.accentSoft : theme.surface,
+                borderColor: selected ? theme.brand : theme.controlBorder,
+              },
             ]}>
-            <Text variant="secondary" style={{ color: selected ? theme.onAccent : theme.text }}>
+            <Text
+              variant="secondary"
+              style={{ color: selected ? theme.accentText : theme.text }}>
               {label}
             </Text>
           </Pressable>
@@ -223,7 +229,12 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: Spacing.md },
   flex: { flex: 1 },
   field: { gap: Spacing.xs },
-  input: { minHeight: 44, borderRadius: Radius.md, paddingHorizontal: Spacing.md, fontSize: 16 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  choice: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  choice: {
+    minHeight: 40,
+    paddingHorizontal: Spacing.md,
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
 });
