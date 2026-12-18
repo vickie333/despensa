@@ -76,7 +76,7 @@ function RecipeCard({ suggestion }: { suggestion: RecipeSuggestion }) {
       onPress={() => setOpen((v) => !v)}
       accessibilityRole="button"
       accessibilityState={{ expanded: open }}
-      style={[styles.card, { backgroundColor: theme.surface }]}>
+      style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <Text variant="bodyStrong">{recipe.title}</Text>
       <Text variant="caption">{detail}</Text>
       {open && (
@@ -95,7 +95,7 @@ function RecipeCard({ suggestion }: { suggestion: RecipeSuggestion }) {
 const styles = StyleSheet.create({
   content: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
   section: { marginTop: Spacing.lg },
-  card: { borderRadius: Radius.lg, padding: Spacing.md, gap: Spacing.xs },
+  card: { borderRadius: Radius.lg, borderWidth: 1, padding: Spacing.md, gap: Spacing.xs },
   steps: { marginTop: Spacing.sm, gap: Spacing.xs },
   donation: { paddingVertical: Spacing.sm, gap: 2 },
   note: { marginTop: Spacing.md, textAlign: 'center' },

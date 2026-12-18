@@ -1,14 +1,20 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { Fonts } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 export default function TabsLayout() {
   const theme = useTheme();
   return (
     <NativeTabs
-      backgroundColor={theme.background}
-      indicatorColor={theme.surface}
-      labelStyle={{ selected: { color: theme.text } }}>
+      backgroundColor={theme.surface}
+      indicatorColor={theme.accentSoft}
+      rippleColor={theme.accentSoft}
+      iconColor={{ default: theme.textSecondary, selected: theme.accentText }}
+      labelStyle={{
+        default: { fontFamily: Fonts.regular, color: theme.textSecondary },
+        selected: { fontFamily: Fonts.semibold, color: theme.accentText },
+      }}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Pantry</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="refrigerator" md="kitchen" />

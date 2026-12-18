@@ -5,6 +5,7 @@ import { type ReactNode, useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { Fonts } from '@/constants/theme';
 import { DATABASE_NAME, migrate } from '@/data/database';
 import { useSyncLoop } from '@/hooks/use-sync-loop';
 import { useTheme } from '@/hooks/use-theme';
@@ -15,9 +16,22 @@ void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const scheme = useColorScheme();
+  const theme = useTheme();
+  const navigationTheme = scheme === 'dark' ? DarkTheme : DefaultTheme;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={scheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <ThemeProvider
+        value={{
+          ...navigationTheme,
+          colors: {
+            ...navigationTheme.colors,
+            primary: theme.accentText,
+            background: theme.background,
+            card: theme.background,
+            text: theme.text,
+            border: theme.border,
+          },
+        }}>
         <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrate}>
           <Bootstrap>
             <AppStack />
@@ -50,8 +64,9 @@ function AppStack() {
   return (
     <Stack
       screenOptions={{
-        headerTintColor: theme.accent,
-        headerTitleStyle: { color: theme.text },
+        headerTintColor: theme.accentText,
+        headerTitleStyle: { color: theme.text, fontFamily: Fonts.semibold },
+        headerShadowVisible: false,
         headerStyle: { backgroundColor: theme.background },
         contentStyle: { backgroundColor: theme.background },
       }}>

@@ -64,7 +64,7 @@ function StoreCard({ quote, best, savings }: { quote: StoreQuote; best: boolean;
       accessibilityLabel={`${quote.store.name}, ${formatBRL(quote.totalCents)}, ${quote.distanceKm.toFixed(1)} kilometres. ${detail}`}
       style={[
         styles.card,
-        { backgroundColor: theme.surface, borderColor: best ? theme.accent : 'transparent' },
+        { backgroundColor: theme.surface, borderColor: best ? theme.brand : theme.border, borderWidth: best ? 1.5 : 1 },
       ]}>
       <View style={styles.cardTop}>
         <Text variant="heading" style={styles.storeName} numberOfLines={1}>
@@ -73,7 +73,7 @@ function StoreCard({ quote, best, savings }: { quote: StoreQuote; best: boolean;
         <Text variant="heading">{formatBRL(quote.totalCents)}</Text>
       </View>
       <View style={styles.cardTop}>
-        <Text variant="caption" color={best ? 'accent' : 'textSecondary'} style={styles.storeName}>
+        <Text variant="caption" color={best ? 'accentText' : 'textSecondary'} style={styles.storeName}>
           {detail}
         </Text>
         <Text variant="caption">{quote.distanceKm.toFixed(1)} km</Text>
@@ -85,7 +85,7 @@ function StoreCard({ quote, best, savings }: { quote: StoreQuote; best: boolean;
 const styles = StyleSheet.create({
   content: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
   locate: { alignSelf: 'flex-start' },
-  card: { borderRadius: Radius.lg, padding: Spacing.md, gap: Spacing.xs, borderWidth: 1.5 },
+  card: { borderRadius: Radius.lg, padding: Spacing.md, gap: Spacing.xs },
   cardTop: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.sm },
   storeName: { flex: 1 },
   note: { marginTop: Spacing.md, textAlign: 'center' },

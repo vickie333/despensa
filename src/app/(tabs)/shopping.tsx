@@ -7,14 +7,15 @@ import { KeyboardAvoidingView, Platform, Share, StyleSheet, TextInput, View } fr
 
 import { ShoppingRow } from '@/components/shopping-row';
 import { SyncStatus } from '@/components/sync-status';
-import { Button, EmptyState, Screen, Separator, Text } from '@/components/ui';
-import { Radius, Spacing } from '@/constants/theme';
+import { Button, EmptyState, Screen, Separator, Text, useInputStyle } from '@/components/ui';
+import { Spacing } from '@/constants/theme';
 import { parseQuickAdd, shareText } from '@/domain/shopping';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/state/store';
 
 export default function ShoppingScreen() {
   const theme = useTheme();
+  const inputStyle = useInputStyle();
   const shopping = useAppStore((s) => s.shopping);
   const toggle = useAppStore((s) => s.toggleListItem);
   const addToList = useAppStore((s) => s.addToList);
@@ -81,7 +82,7 @@ export default function ShoppingScreen() {
           submitBehavior="submit"
           accessibilityLabel="Add item to the shopping list"
           testID="quick-add"
-          style={[styles.input, { backgroundColor: theme.surface, color: theme.text }]}
+          style={[inputStyle, styles.input]}
         />
         <FlashList
           data={shopping}
@@ -116,10 +117,6 @@ const styles = StyleSheet.create({
   input: {
     marginHorizontal: Spacing.md,
     marginBottom: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    minHeight: 44,
-    borderRadius: Radius.md,
-    fontSize: 16,
   },
   footer: { padding: Spacing.md, borderTopWidth: StyleSheet.hairlineWidth },
   footerHint: { textAlign: 'center', marginTop: Spacing.xs },
