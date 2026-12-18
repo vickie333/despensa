@@ -24,9 +24,18 @@
     "plugins": [
       "expo-router",
       [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Sora-Regular.ttf",
+            "./assets/fonts/Sora-SemiBold.ttf"
+          ]
+        }
+      ],
+      [
         "expo-splash-screen",
         {
-          "backgroundColor": "#1F7A4D",
+          "backgroundColor": "#C67C4E",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
