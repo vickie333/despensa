@@ -65,7 +65,7 @@ export const PantryRow = memo(function PantryRow({ item, today, onPress, onUseOn
           accessibilityLabel={`Delete ${item.name}`}
           onPress={run(onDelete)}
           style={[styles.action, { backgroundColor: theme.danger }]}>
-          <Text variant="bodyStrong" style={{ color: '#FFFFFF' }}>
+          <Text variant="bodyStrong" style={{ color: theme.onDanger }}>
             Delete
           </Text>
         </Pressable>
@@ -74,7 +74,7 @@ export const PantryRow = memo(function PantryRow({ item, today, onPress, onUseOn
         onPress={() => onPress(item.id)}
         accessibilityRole="button"
         accessibilityHint="Opens the item. Swipe right to use one, left to delete."
-        style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.surface : theme.background }]}>
+        style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.accentSoft : theme.background }]}>
         <View style={styles.main}>
           <Text variant="bodyStrong" numberOfLines={1}>
             {item.name}

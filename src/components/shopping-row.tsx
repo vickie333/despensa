@@ -34,9 +34,9 @@ export const ShoppingRow = memo(function ShoppingRow({ item, onToggle }: Props) 
       accessibilityRole="checkbox"
       accessibilityState={{ checked: item.checked }}
       accessibilityLabel={`${item.name}, ${item.quantity}${unit}`}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}>
-      <View style={[styles.box, { borderColor: item.checked ? theme.accent : theme.border }]}>
-        <Animated.View style={[styles.fill, { backgroundColor: theme.accent }, fill]} />
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.accentSoft }]}>
+      <View style={[styles.box, { borderColor: item.checked ? theme.brand : theme.controlBorder }]}>
+        <Animated.View style={[styles.fill, { backgroundColor: theme.brand }, fill]} />
       </View>
       <View style={styles.main}>
         <Text

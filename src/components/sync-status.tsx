@@ -1,7 +1,7 @@
 import { useNetInfo } from '@react-native-community/netinfo';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { type SyncState, useAppStore } from '@/state/store';
 
@@ -32,7 +32,7 @@ export function SyncStatusView(props: SyncMessageInput & { onPress: () => void }
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={message}
-      style={[styles.bar, { backgroundColor: theme.surface }]}>
+      style={[styles.bar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={[styles.dot, { backgroundColor: isError ? theme.danger : theme.warning }]} />
       <Text variant="caption" style={styles.text}>
         {message}
@@ -57,7 +57,8 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.sm,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    borderRadius: 10,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
   text: { flex: 1 },
