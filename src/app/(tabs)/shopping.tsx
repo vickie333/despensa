@@ -3,7 +3,8 @@ import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Share, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Share, StyleSheet, TextInput } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ShoppingRow } from '@/components/shopping-row';
 import { SyncStatus } from '@/components/sync-status';
@@ -93,9 +94,14 @@ export default function ShoppingScreen() {
             <EmptyState title="Nothing to buy" body="Items appear here when staples run low at home." />
           }
           keyboardShouldPersistTaps="handled"
+          // Items reorder when checked or added; anchoring the old first row would scroll the others out of view.
+          maintainVisibleContentPosition={{ disabled: true }}
         />
         {checkedCount > 0 && (
-          <View style={[styles.footer, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
+          // On iOS 26 the tab bar floats over the screen; the bottom inset keeps the button above it.
+          <SafeAreaView
+            edges={['bottom']}
+            style={[styles.footer, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
             <Button
               label={`Move ${checkedCount} to pantry`}
               loading={moving}
@@ -105,7 +111,7 @@ export default function ShoppingScreen() {
             <Text variant="caption" style={styles.footerHint}>
               Updates the quantities at home.
             </Text>
-          </View>
+          </SafeAreaView>
         )}
       </KeyboardAvoidingView>
     </Screen>

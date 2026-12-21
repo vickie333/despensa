@@ -11,6 +11,7 @@ appId: com.vickie333.despensa
     id: "quick-add"
 - inputText: "Butter 2"
 - pressKey: Enter
+- hideKeyboard
 - tapOn: "Butter, 2"
 - tapOn:
     id: "move-to-pantry"
