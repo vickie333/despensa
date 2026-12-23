@@ -1,6 +1,6 @@
-export type Unit = 'un' | 'kg' | 'g' | 'L' | 'ml';
+import type { Category, Unit } from '@despensa/shared';
 
-export type Category = 'grains' | 'dairy' | 'produce' | 'protein' | 'bakery' | 'pantry' | 'other';
+export type { Category, Unit };
 
 export interface PantryItem {
   id: string;

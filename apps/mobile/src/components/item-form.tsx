@@ -1,3 +1,4 @@
+import { UNITS } from '@despensa/shared';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
@@ -8,7 +9,6 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { Button, Text, useInputStyle } from './ui';
 
-const UNITS: Unit[] = ['un', 'kg', 'g', 'L', 'ml'];
 const CATEGORIES: [Category, string][] = [
   ['produce', 'Produce'],
   ['dairy', 'Dairy'],

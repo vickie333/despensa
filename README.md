@@ -14,7 +14,13 @@ The app works offline first. Every change is saved locally, then synced in the b
 - **Use it up.** Recipes are ranked by how much of the pantry they use, with extra weight for food that would otherwise expire. Surplus is matched with donation points that accept it.
 - **Deep links.** `despensa://item/<id>` opens an item. `despensa://shopping?add=Oranges&qty=6&unit=un` adds an item to the list.
 
-Stores, prices and donation points are invented demo data (`src/data/seed.ts`), because there is no public price API for supermarkets in Curitiba.
+Stores, prices and donation points are invented demo data (`apps/mobile/src/data/seed.ts`), because there is no public price API for supermarkets in Curitiba.
+
+## Repository layout
+
+- `apps/mobile`: the Expo app.
+- `packages/shared`: TypeScript types shared with the backend (`@despensa/shared`).
+- `apps/firebase`: the Firebase backend (Firestore rules and emulator tests), coming next.
 
 ## Stack
 
@@ -22,7 +28,7 @@ Expo SDK 58 (development build) · React Native 0.88 · TypeScript · Expo Route
 
 ## How it works
 
-### Offline-first sync (`src/sync`, `src/data/database.ts`)
+### Offline-first sync (`apps/mobile/src/sync`, `apps/mobile/src/data/database.ts`)
 
 The UI only reads from SQLite. Each write updates the table and adds an operation to an `outbox` table **in the same transaction**, so a change is never saved without being queued, or queued without being saved.
 
@@ -37,11 +43,11 @@ The UI only reads from SQLite. Each write updates the table and adds an operatio
 
 The backend is simulated by `FakeRemote`, which follows the same contract: it deduplicates by idempotency key and applies last-write-wins by `updatedAt`. It fails 20% of requests on purpose, so the retries can be seen working in the app.
 
-### Secure storage (`src/sync/session.ts`)
+### Secure storage (`apps/mobile/src/sync/session.ts`)
 
 Access and refresh tokens are kept in the iOS Keychain and in Android Keystore-backed storage, with `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. They are never stored in AsyncStorage or SQLite, which are plain files on disk.
 
-### Native module (`modules/power-mode`)
+### Native module (`apps/mobile/modules/power-mode`)
 
 A local Expo module written in Kotlin and Swift. It exposes Android battery saver (`PowerManager.isPowerSaveMode`) and iOS Low Power Mode (`ProcessInfo.isLowPowerModeEnabled`). The sync engine pauses when either is on. In Expo Go the module is missing, and the app falls back to "normal power".
 
@@ -57,9 +63,13 @@ A local Expo module written in Kotlin and Swift. It exposes Android battery save
 This app uses native code (the local module, SQLite and SecureStore), so it needs a development build. It does not run in Expo Go.
 
 ```bash
-npm install
-npx expo run:ios       # or: npx expo run:android
+npm install                          # from the repo root
+npm run ios                          # or: npm run android
+# or, from the app folder:
+cd apps/mobile && npx expo run:ios   # or: npx expo run:android
 ```
+
+This is an npm-workspaces monorepo: `npm install` runs from the root, and `npx expo …` commands run from `apps/mobile`.
 
 ## Tests
 
@@ -70,10 +80,10 @@ npm run lint
 npm run e2e            # Maestro, with the app installed on a simulator or emulator
 ```
 
-- `src/sync/__tests__`: the sync engine (backoff, ordering, idempotency, token refresh, offline and low power mode).
-- `src/domain/__tests__`: expiry, shopping list reconciliation, price comparison, recipes, donations and the quick-add parser.
-- `src/components/__tests__`: rows, sync status messages, accessibility roles and form validation.
-- `.maestro/`: end-to-end flows to add an item, move items from the list to the pantry, open a deep link, and swipe to use an item.
+- `apps/mobile/src/sync/__tests__`: the sync engine (backoff, ordering, idempotency, token refresh, offline and low power mode).
+- `apps/mobile/src/domain/__tests__`: expiry, shopping list reconciliation, price comparison, recipes, donations and the quick-add parser.
+- `apps/mobile/src/components/__tests__`: rows, sync status messages, accessibility roles and form validation.
+- `apps/mobile/.maestro/`: end-to-end flows to add an item, move items from the list to the pantry, open a deep link, and swipe to use an item.
 
 ## Trade-offs and next steps
 
