@@ -7,4 +7,9 @@ appId: com.vickie333.despensa
     visible: "Pantry"
     timeout: 15000
 - openLink: "despensa://shopping?add=Oranges&qty=6"
-- assertVisible: "Oranges"
+# iOS asks before opening a custom-scheme link (the label follows the device language).
+- tapOn:
+    text: "Open|Abrir"
+    optional: true
+# The row label is "Oranges, 6" on iOS; Android also exposes "Oranges" alone.
+- assertVisible: "Oranges.*"

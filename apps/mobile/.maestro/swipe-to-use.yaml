@@ -3,14 +3,26 @@ appId: com.vickie333.despensa
 ---
 - launchApp:
     clearState: true
-- extendedWaitUntil:
-    visible: "Pantry"
-    timeout: 15000
-- scrollUntilVisible:
-    element: "Bananas"
-    direction: DOWN
-- swipe:
-    from: "Bananas"
-    direction: RIGHT
-- tapOn: "Use one Bananas"
-- assertVisible: "7"
+# On iOS the swipe starts at the row's centre and, with the row's friction, can
+# snap back closed; the tap then opens the item instead. Retry from a relaunch
+# (data kept), so a failed attempt never changes the quantity.
+- retry:
+    maxRetries: 2
+    commands:
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible: "Pantry"
+          timeout: 15000
+      # Rows are matched by testID: iOS merges a row's texts into one label.
+      - scrollUntilVisible:
+          element:
+            id: "pantry-row-Bananas"
+          direction: DOWN
+      - swipe:
+          from:
+            id: "pantry-row-Bananas"
+          direction: RIGHT
+      - tapOn: "Use one Bananas"
+      # Android exposes the quantity as its own text; iOS as part of the row label.
+      - assertVisible: "(Bananas, .*)?7"

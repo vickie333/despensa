@@ -11,7 +11,16 @@ appId: com.vickie333.despensa
     id: "item-name"
 - inputText: "Avocado"
 - tapOn: "3 days"
+# The keyboard stays open and covers the save button. A tap on a plain label
+# dismisses it (the form's ScrollView uses keyboardShouldPersistTaps="handled").
+- tapOn: "Expires on"
+- scrollUntilVisible:
+    element:
+      id: "item-save"
+    direction: DOWN
 - tapOn:
     id: "item-save"
 - assertVisible: "USE SOON"
-- assertVisible: "Avocado"
+# Rows are matched by testID: iOS merges a row's texts into one label.
+- assertVisible:
+    id: "pantry-row-Avocado"
