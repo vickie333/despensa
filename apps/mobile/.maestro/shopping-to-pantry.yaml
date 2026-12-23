@@ -11,12 +11,34 @@ appId: com.vickie333.despensa
     id: "quick-add"
 - inputText: "Butter 2"
 - pressKey: Enter
-- hideKeyboard
+# No hideKeyboard: on Android it presses Back and leaves the tab. The new row
+# is above the keyboard, and the list keeps taps with the keyboard open.
 - tapOn: "Butter, 2"
+# On iOS the first tap on a row can be swallowed while the keyboard is open:
+# tap again only if checking it did not show the move button.
+- extendedWaitUntil:
+    visible:
+      id: "move-to-pantry"
+    timeout: 3000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "move-to-pantry"
+    commands:
+      - tapOn: "Butter, 2"
 - tapOn:
     id: "move-to-pantry"
-- assertNotVisible: "Butter"
-- tapOn: "Pantry"
+- assertNotVisible: "Butter.*"
+# Relaunch instead of tapping the "Pantry" tab: on iOS the hidden Pantry
+# screen's title also matches "Pantry". The app opens on Pantry, data kept.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+# Rows are matched by testID: iOS merges a row's texts into one label.
 - scrollUntilVisible:
-    element: "Butter"
+    element:
+      id: "pantry-row-Butter"
     direction: DOWN
