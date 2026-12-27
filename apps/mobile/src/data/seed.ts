@@ -2,43 +2,10 @@
  * Demo data. Stores, prices and donation points are invented for the portfolio:
  * there is no public price API for supermarkets in Curitiba.
  */
-import { toIsoDate } from '@/domain/expiry';
-import type { Category, DonationPoint, GeoPoint, PantryItem, Price, Recipe, Store, Unit } from '@/domain/types';
+import type { DonationPoint, GeoPoint, Price, Recipe, Store, Unit } from '@/domain/types';
 
 /** Curitiba city centre, used when location permission is denied. */
 export const DEFAULT_LOCATION: GeoPoint = { latitude: -25.4284, longitude: -49.2733 };
-
-type SeedRow = [name: string, category: Category, quantity: number, min: number, unit: Unit, days: number | null];
-
-const PANTRY: SeedRow[] = [
-  ['Rice', 'grains', 0.5, 2, 'kg', null],
-  ['Black beans', 'grains', 1, 1, 'kg', null],
-  ['Pasta', 'grains', 1, 1, 'kg', null],
-  ['Coffee', 'pantry', 0.25, 0.5, 'kg', null],
-  ['Milk', 'dairy', 1, 3, 'L', 4],
-  ['Eggs', 'protein', 4, 12, 'un', 10],
-  ['Cheese', 'dairy', 0.3, 0, 'kg', 6],
-  ['Yogurt', 'dairy', 2, 0, 'un', -1],
-  ['Tomatoes', 'produce', 6, 0, 'un', 2],
-  ['Spinach', 'produce', 1, 0, 'un', 1],
-  ['Bananas', 'produce', 8, 0, 'un', 5],
-  ['Onions', 'produce', 3, 0, 'un', 14],
-  ['Bread', 'bakery', 1, 0, 'un', 0],
-  ['Chicken breast', 'protein', 0.8, 0, 'kg', 3],
-];
-
-export function seedPantry(today: Date, createId: () => string): PantryItem[] {
-  const now = today.getTime();
-  return PANTRY.map(([name, category, quantity, minQuantity, unit, days]) => {
-    let expiresOn: string | null = null;
-    if (days !== null) {
-      const date = new Date(today);
-      date.setDate(date.getDate() + days);
-      expiresOn = toIsoDate(date);
-    }
-    return { id: createId(), name, category, quantity, minQuantity, unit, expiresOn, updatedAt: now };
-  });
-}
 
 export const STORES: Store[] = [
   { id: 'araucaria', name: 'Mercado Araucária', location: { latitude: -25.4291, longitude: -49.2719 } },

@@ -9,6 +9,17 @@ export class MemoryOutbox implements OutboxStore {
     this.ops.push(op);
   }
 
+  /** Queues an op like the SQLite `enqueue`: unsent and failed ops for the same item are dropped. */
+  enqueue(op: OutboxOp) {
+    this.ops = this.ops.filter(
+      (queued) =>
+        queued.entity !== op.entity ||
+        queued.entityId !== op.entityId ||
+        (queued.status === 'pending' && queued.attempts > 0),
+    );
+    this.ops.push(op);
+  }
+
   async due(now: number) {
     return selectDue(this.ops, now);
   }

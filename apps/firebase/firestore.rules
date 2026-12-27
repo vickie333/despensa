@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn(uid) { return request.auth != null && request.auth.uid == uid; }
+
+    // Last write wins, made deterministic by the op id. Mirrors `isNewerVersion`
+    // in apps/mobile/src/sync/conflict.ts.
+    function isNewer() {
+      let inc = request.resource.data;
+      return resource == null
+        || inc.updatedAt > resource.data.updatedAt
+        || (inc.updatedAt == resource.data.updatedAt && inc.lastOpId > resource.data.lastOpId);
+    }
+
+    function syncFields() {
+      let d = request.resource.data;
+      return d.updatedAt is int && d.updatedAt > 0
+        && d.lastOpId is string && d.lastOpId.size() == 36 // OP_ID_LENGTH in packages/shared
+        && d.deleted is bool
+        && d.serverUpdatedAt == request.time;
+    }
+
+    // Limits, units and categories must match packages/shared/src/index.ts.
+    // Rules cannot import it: the test "accepts exactly the shared units and categories" guards drift.
+    function validName(n) { return n is string && n.size() >= 1 && n.size() <= 80; }
+    function validQty(q) { return q is number && q >= 0 && q <= 100000; }
+    function validUnit(u) { return u in ['un', 'kg', 'g', 'L', 'ml']; }
+    function validCategory(c) { return c in ['grains', 'dairy', 'produce', 'protein', 'bakery', 'pantry', 'other']; }
+
+    function tombstone() {
+      return request.resource.data.keys().hasOnly(['deleted', 'updatedAt', 'lastOpId', 'serverUpdatedAt'])
+        && request.resource.data.deleted == true;
+    }
+
+    function validPantry() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['name', 'category', 'quantity', 'minQuantity', 'unit', 'expiresOn',
+                               'updatedAt', 'lastOpId', 'deleted', 'serverUpdatedAt'])
+        && d.deleted == false
+        && validName(d.name)
+        && validCategory(d.category)
+        && validQty(d.quantity) && validQty(d.minQuantity) && validUnit(d.unit)
+        && (d.expiresOn == null || (d.expiresOn is string && d.expiresOn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function validShopping() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['name', 'quantity', 'unit', 'checked', 'source',
+                               'updatedAt', 'lastOpId', 'deleted', 'serverUpdatedAt'])
+        && d.deleted == false
+        && validName(d.name) && validQty(d.quantity) && validUnit(d.unit)
+        && d.checked is bool && d.source in ['auto', 'manual'];
+    }
+
+    match /users/{uid}/pantry/{itemId} {
+      allow read: if signedIn(uid);
+      allow create, update: if signedIn(uid) && syncFields() && isNewer() && (tombstone() || validPantry());
+      allow delete: if signedIn(uid); // hard delete: account deletion only
+    }
+
+    match /users/{uid}/shopping/{itemId} {
+      allow read: if signedIn(uid);
+      allow create, update: if signedIn(uid) && syncFields() && isNewer() && (tombstone() || validShopping());
+      allow delete: if signedIn(uid);
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

@@ -1,7 +1,15 @@
+import type { PantryItem, ShoppingItem } from '@/domain/types';
+
 export type EntityType = 'pantry' | 'shopping';
 
+/** Key of one document in the in-memory stores: the same id can exist in both collections. */
+export const docKey = (entity: EntityType, id: string) => `${entity}:${id}`;
+
 export interface OutboxOp {
-  /** Also sent as the Idempotency-Key header: a retried op is never applied twice. */
+  /**
+   * Written to the remote document as `lastOpId`. It is the tie-breaker when two versions
+   * have the same `updatedAt`, so a retried op can never be applied twice with a different effect.
+   */
   id: string;
   entity: EntityType;
   entityId: string;
@@ -35,8 +43,33 @@ export class ApiError extends Error {
   }
 }
 
+/** One document of the remote store, as the app sees it. */
+export interface RemoteDoc {
+  entity: EntityType;
+  id: string;
+  /** null = tombstone (the item was deleted). When set, `item.updatedAt === updatedAt`. */
+  item: PantryItem | ShoppingItem | null;
+  updatedAt: number;
+  lastOpId: string;
+  /** Server time of the write, in epoch ms. Only used as the pull cursor. */
+  serverUpdatedAtMs: number;
+}
+
+/** `stale`: the remote already holds a newer version, which is returned so the caller can apply it. */
+export type PushResult = { status: 'applied' } | { status: 'stale'; current: RemoteDoc };
+
 export interface RemoteApi {
-  push(op: OutboxOp, token: string): Promise<void>;
+  push(op: OutboxOp, token: string): Promise<PushResult>;
+  /** Every doc whose serverUpdatedAt is after `sinceMs`, both collections, all pages. */
+  pull(sinceMs: number, token: string): Promise<RemoteDoc[]>;
+}
+
+/** The local copy of the data, as far as the pull step needs it. */
+export interface LocalReplica {
+  getCursor(): Promise<number>;
+  setCursor(ms: number): Promise<void>;
+  /** Applies docs with `planApply`, never writing the outbox. Returns the number of rows changed. */
+  apply(docs: RemoteDoc[]): Promise<number>;
 }
 
 export interface Session {

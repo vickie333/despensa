@@ -1,4 +1,6 @@
-import { normalizeName } from './names';
+import { NAME_MAX, QTY_MAX } from '@despensa/shared';
+
+import { autoItemId, normalizeName } from './names';
 import type { PantryItem, ShoppingItem, Unit } from './types';
 
 export interface NeededItem {
@@ -7,15 +9,35 @@ export interface NeededItem {
   unit: Unit;
 }
 
-/** Staples whose quantity dropped below the minimum, with how much is missing. */
+const nameAndUnitKey = (name: string, unit: Unit) => `${unit}:${normalizeName(name)}`;
+
+/** Caps a quantity at what `firestore.rules` accepts. */
+export const capQuantity = (quantity: number) => Math.min(quantity, QTY_MAX);
+
+/**
+ * Staples whose stock dropped below the minimum, with how much is missing.
+ * Pantry items with the same name and unit (e.g. two cartons with different expiry dates)
+ * count as one product: they share a single automatic shopping item.
+ */
 export function neededFromPantry(pantry: PantryItem[]): NeededItem[] {
-  return pantry
-    .filter((item) => item.minQuantity > 0 && item.quantity < item.minQuantity)
-    .map((item) => ({
-      name: item.name,
-      quantity: round(item.minQuantity - item.quantity),
-      unit: item.unit,
-    }));
+  const products = new Map<string, { name: string; unit: Unit; quantity: number; minQuantity: number }>();
+  for (const { name, unit, quantity, minQuantity } of pantry) {
+    const key = nameAndUnitKey(name, unit);
+    const product = products.get(key);
+    if (product) {
+      product.quantity += quantity;
+      product.minQuantity += minQuantity;
+    } else {
+      products.set(key, { name, unit, quantity, minQuantity });
+    }
+  }
+  return [...products.values()]
+    .map(({ name, unit, quantity, minQuantity }) => ({
+      name,
+      quantity: capQuantity(round(minQuantity - quantity)),
+      unit,
+    }))
+    .filter((need) => need.quantity > 0);
 }
 
 /**
@@ -26,25 +48,23 @@ export function neededFromPantry(pantry: PantryItem[]): NeededItem[] {
 export function reconcileShoppingList(
   current: ShoppingItem[],
   needed: NeededItem[],
-  createId: () => string,
   now: number,
 ): ShoppingItem[] {
   const manual = current.filter((item) => item.source === 'manual');
   const manualNames = new Set(manual.map((item) => normalizeName(item.name)));
-  const autoByName = new Map(
-    current.filter((item) => item.source === 'auto').map((item) => [normalizeName(item.name), item]),
+  const autoByNameAndUnit = new Map(
+    current.filter((item) => item.source === 'auto').map((item) => [nameAndUnitKey(item.name, item.unit), item]),
   );
 
   const auto: ShoppingItem[] = [];
   for (const need of needed) {
-    const key = normalizeName(need.name);
-    if (manualNames.has(key)) continue;
-    const existing = autoByName.get(key);
-    if (existing && existing.quantity === need.quantity && existing.unit === need.unit) {
+    if (manualNames.has(normalizeName(need.name))) continue;
+    const existing = autoByNameAndUnit.get(nameAndUnitKey(need.name, need.unit));
+    if (existing && existing.quantity === need.quantity) {
       auto.push(existing);
     } else {
       auto.push({
-        id: existing?.id ?? createId(),
+        id: autoItemId(need.name, need.unit),
         name: need.name,
         quantity: need.quantity,
         unit: need.unit,
@@ -68,7 +88,7 @@ const UNIT = '(un|kg|g|l|ml)?';
 
 /**
  * Parses a quick-add line: "Milk 2 L", "2 kg rice" or just "Bread" (1 un).
- * Returns null for an empty line.
+ * Returns null for an empty line or a quantity above QTY_MAX. The name is cut at NAME_MAX.
  */
 export function parseQuickAdd(input: string): NeededItem | null {
   const text = input.trim().replace(/\s+/g, ' ');
@@ -83,9 +103,9 @@ export function parseQuickAdd(input: string): NeededItem | null {
   else if (leading) [, amount, unit, name] = leading;
 
   const quantity = Number(amount.replace(',', '.'));
-  if (!(quantity > 0)) return null;
+  if (!(quantity > 0) || quantity > QTY_MAX) return null;
   const pretty = name.trim().charAt(0).toUpperCase() + name.trim().slice(1);
-  return { name: pretty, quantity, unit: UNITS[unit?.toLowerCase() ?? 'un'] };
+  return { name: pretty.slice(0, NAME_MAX).trim(), quantity, unit: UNITS[unit?.toLowerCase() ?? 'un'] };
 }
 
 /** Plain text of what's still to buy, plus a link that opens the app. */

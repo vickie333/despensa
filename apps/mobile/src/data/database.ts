@@ -1,14 +1,16 @@
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { clampName } from '@/domain/clamp';
+import { autoItemId } from '@/domain/names';
+import { capQuantity } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem } from '@/domain/types';
+import { planApply } from '@/sync/apply-rule';
 import { selectDue } from '@/sync/select-due';
-import type { EntityType, OutboxOp, OutboxStore } from '@/sync/types';
-
-import { seedPantry } from './seed';
+import type { EntityType, LocalReplica, OutboxOp, OutboxStore, RemoteDoc } from '@/sync/types';
 
 export const DATABASE_NAME = 'despensa.db';
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 /** Runs on open (SQLiteProvider onInit). Uses PRAGMA user_version to apply each migration once. */
 export async function migrate(db: SQLiteDatabase): Promise<void> {
@@ -16,6 +18,12 @@ export async function migrate(db: SQLiteDatabase): Promise<void> {
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) return;
 
+  if (version < 1) await migrateToVersion1(db);
+  if (version < 2) await migrateToVersion2(db);
+}
+
+/** The first schema: tables only. A new install starts with an empty pantry. */
+async function migrateToVersion1(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS pantry_items (
@@ -50,13 +58,78 @@ export async function migrate(db: SQLiteDatabase): Promise<void> {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS outbox_status ON outbox (status, created_at);
+    PRAGMA user_version = 1;
   `);
+}
 
-  const now = Date.now();
-  for (const item of seedPantry(new Date(now), () => Crypto.randomUUID())) {
-    await writePantryRow(db, item);
+/**
+ * Firestore sync. In one transaction:
+ * - adds the `sync_meta` table (the pull cursor lives there);
+ * - drops the old outbox, whose ops targeted the simulated backend;
+ * - gives automatic shopping items their fixed ids;
+ * - trims names and quantities to the limits Firestore enforces;
+ * - queues an upsert for every local row, so existing data is uploaded once.
+ * On a new install the tables are empty, so nothing is queued.
+ */
+async function migrateToVersion2(db: SQLiteDatabase): Promise<void> {
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    await createSyncMeta(txn);
+    // Clamp first: auto ids are built from the name, so they must use the trimmed one.
+    await clampLegacyRows(txn);
+    await fixAutoItemIds(txn);
+    await queueAllRows(txn);
+    await txn.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  });
+}
+
+async function createSyncMeta(txn: SQLiteDatabase): Promise<void> {
+  await txn.execAsync(`
+    CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+    DELETE FROM outbox;
+  `);
+}
+
+async function fixAutoItemIds(txn: SQLiteDatabase): Promise<void> {
+  const autoRows = await txn.getAllAsync<ShoppingRow>(`SELECT * FROM shopping_items WHERE source = 'auto'`);
+  for (const row of autoRows) {
+    const fixedId = autoItemId(row.name, row.unit as ShoppingItem['unit']);
+    if (fixedId === row.id) continue;
+    const taken = await txn.getFirstAsync('SELECT 1 FROM shopping_items WHERE id = ?', [fixedId]);
+    if (taken) await txn.runAsync('DELETE FROM shopping_items WHERE id = ?', [row.id]);
+    else await txn.runAsync('UPDATE shopping_items SET id = ? WHERE id = ?', [fixedId, row.id]);
   }
-  await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+}
+
+/** Legacy rows may exceed the limits in `firestore.rules`; Firestore would reject them. */
+async function clampLegacyRows(txn: SQLiteDatabase): Promise<void> {
+  const pantryRows = await txn.getAllAsync<PantryRow>('SELECT * FROM pantry_items');
+  for (const row of pantryRows) {
+    await txn.runAsync('UPDATE pantry_items SET name = ?, quantity = ?, min_quantity = ? WHERE id = ?', [
+      clampName(row.name),
+      capQuantity(row.quantity),
+      capQuantity(row.min_quantity),
+      row.id,
+    ]);
+  }
+  const shoppingRows = await txn.getAllAsync<ShoppingRow>('SELECT * FROM shopping_items');
+  for (const row of shoppingRows) {
+    await txn.runAsync('UPDATE shopping_items SET name = ?, quantity = ? WHERE id = ?', [
+      clampName(row.name),
+      capQuantity(row.quantity),
+      row.id,
+    ]);
+  }
+}
+
+async function queueAllRows(txn: SQLiteDatabase): Promise<void> {
+  const pantryRows = await txn.getAllAsync<PantryRow>('SELECT * FROM pantry_items');
+  for (const row of pantryRows) {
+    await enqueue(txn, 'pantry', row.id, 'upsert', JSON.stringify(toPantryItem(row)));
+  }
+  const shoppingRows = await txn.getAllAsync<ShoppingRow>('SELECT * FROM shopping_items');
+  for (const row of shoppingRows) {
+    await enqueue(txn, 'shopping', row.id, 'upsert', JSON.stringify(toShoppingItem(row)));
+  }
 }
 
 // ---------- Pantry ----------
@@ -139,6 +212,14 @@ export async function listShopping(db: SQLiteDatabase): Promise<ShoppingItem[]> 
   return rows.map(toShoppingItem);
 }
 
+function writeShoppingRow(db: SQLiteDatabase, item: ShoppingItem) {
+  return db.runAsync(
+    `INSERT OR REPLACE INTO shopping_items (id, name, quantity, unit, checked, source, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [item.id, item.name, item.quantity, item.unit, item.checked ? 1 : 0, item.source, item.updatedAt],
+  );
+}
+
 /** Replaces the whole list, queuing only the rows that changed. */
 export function replaceShopping(
   db: SQLiteDatabase,
@@ -155,11 +236,7 @@ export function replaceShopping(
     }
     for (const item of next) {
       if (JSON.stringify(before.get(item.id)) === JSON.stringify(item)) continue;
-      await txn.runAsync(
-        `INSERT OR REPLACE INTO shopping_items (id, name, quantity, unit, checked, source, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [item.id, item.name, item.quantity, item.unit, item.checked ? 1 : 0, item.source, item.updatedAt],
-      );
+      await writeShoppingRow(txn, item);
       await enqueue(txn, 'shopping', item.id, 'upsert', JSON.stringify(item));
     }
   });
@@ -169,8 +246,8 @@ export function replaceShopping(
 
 /**
  * Adds a change to the queue. Older ops for the same item that were never
- * sent are dropped: only the latest state needs to reach the server.
- * Ops already attempted are kept, since the server may have applied them.
+ * sent, and ops that gave up, are dropped: only the latest state needs to reach the server.
+ * Ops waiting for a retry are kept, since the server may have applied them.
  */
 async function enqueue(
   db: SQLiteDatabase,
@@ -181,7 +258,8 @@ async function enqueue(
 ) {
   const now = Date.now();
   await db.runAsync(
-    `DELETE FROM outbox WHERE entity = ? AND entity_id = ? AND status = 'pending' AND attempts = 0`,
+    // A failed op will never be retried and the new op carries the full newer state, so drop it too.
+    `DELETE FROM outbox WHERE entity = ? AND entity_id = ? AND ((status = 'pending' AND attempts = 0) OR status = 'failed')`,
     [entity, entityId],
   );
   await db.runAsync(
@@ -267,4 +345,69 @@ export async function retryNow(db: SQLiteDatabase): Promise<void> {
            next_attempt_at = ?`,
     [Date.now()],
   );
+}
+
+// ---------- Pull (remote changes into SQLite) ----------
+
+const PULL_CURSOR_KEY = 'pull_cursor_ms';
+
+async function readLocalItem(db: SQLiteDatabase, entity: EntityType, id: string): Promise<PantryItem | ShoppingItem | null> {
+  if (entity === 'pantry') {
+    const row = await db.getFirstAsync<PantryRow>('SELECT * FROM pantry_items WHERE id = ?', [id]);
+    return row ? toPantryItem(row) : null;
+  }
+  const row = await db.getFirstAsync<ShoppingRow>('SELECT * FROM shopping_items WHERE id = ?', [id]);
+  return row ? toShoppingItem(row) : null;
+}
+
+async function hasLocalOp(db: SQLiteDatabase, entity: EntityType, id: string): Promise<boolean> {
+  const row = await db.getFirstAsync('SELECT 1 FROM outbox WHERE entity = ? AND entity_id = ? LIMIT 1', [entity, id]);
+  return row !== null;
+}
+
+// BEGIN applyRemote helpers (G3: nothing here may touch the outbox)
+async function deleteRemoteItem(txn: SQLiteDatabase, doc: RemoteDoc): Promise<void> {
+  if (doc.entity === 'pantry') await txn.runAsync('DELETE FROM pantry_items WHERE id = ?', [doc.id]);
+  else await txn.runAsync('DELETE FROM shopping_items WHERE id = ?', [doc.id]);
+}
+
+/** Writes the item of a remote doc. Never touches the outbox (G3). */
+async function writeRemoteItem(txn: SQLiteDatabase, doc: RemoteDoc): Promise<void> {
+  if (doc.entity === 'pantry') await writePantryRow(txn, doc.item as PantryItem);
+  else await writeShoppingRow(txn, doc.item as ShoppingItem);
+}
+// END applyRemote helpers
+
+/** Applies docs from the server to SQLite. It only writes the item tables, never the outbox. */
+export function sqliteReplica(db: SQLiteDatabase): LocalReplica {
+  return {
+    async getCursor() {
+      const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM sync_meta WHERE key = ?', [
+        PULL_CURSOR_KEY,
+      ]);
+      return row ? Number(row.value) : 0;
+    },
+
+    async setCursor(ms) {
+      await db.runAsync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', [PULL_CURSOR_KEY, String(ms)]);
+    },
+
+    // BEGIN applyRemote
+    async apply(docs: RemoteDoc[]) {
+      let changed = 0;
+      await db.withExclusiveTransactionAsync(async (txn) => {
+        for (const doc of docs) {
+          const local = await readLocalItem(txn, doc.entity, doc.id);
+          const action = planApply(local, doc, await hasLocalOp(txn, doc.entity, doc.id));
+          if (action === 'skip') continue;
+
+          if (action === 'delete') await deleteRemoteItem(txn, doc);
+          else await writeRemoteItem(txn, doc);
+          changed++;
+        }
+      });
+      return changed;
+    },
+    // END applyRemote
+  };
 }
