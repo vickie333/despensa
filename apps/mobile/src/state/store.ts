@@ -1,3 +1,4 @@
+import { NAME_MAX } from '@despensa/shared';
 import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -12,12 +13,14 @@ import {
   retryNow,
   savePantryItem,
   sqliteOutbox,
+  sqliteReplica,
 } from '@/data/database';
 import { normalizeName } from '@/domain/names';
-import { neededFromPantry, reconcileShoppingList } from '@/domain/shopping';
+import { capQuantity, neededFromPantry, reconcileShoppingList } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem, Unit } from '@/domain/types';
-import { FakeRemote } from '@/sync/fake-remote';
-import { isAccessTokenValid, secureSession } from '@/sync/session';
+import { initFirebase } from '@/sync/firebase';
+import { firebaseSession } from '@/sync/firebase-session';
+import { FirestoreRemote } from '@/sync/firestore-remote';
 import { type FlushResult, SyncEngine } from '@/sync/sync-engine';
 import { isLowPowerModeEnabled } from '@modules/power-mode';
 
@@ -43,20 +46,11 @@ interface AppState {
   toggleListItem(id: string): Promise<void>;
   /** Moves checked items into the pantry and removes them from the list. */
   storeChecked(): Promise<number>;
-  /** Sends pending changes. With `force`, waiting and failed ops are sent right away. */
+  /** Sends pending changes, then downloads remote ones. With `force`, waiting and failed ops are sent right away. */
   syncNow(options?: { force?: boolean }): Promise<void>;
 }
 
-/**
- * The backend is simulated. 20% of requests fail like a bad mobile connection,
- * so retries and backoff can be seen working in the app.
- */
-const remote = new FakeRemote({
-  failureRate: 0.2,
-  latencyMs: 300,
-  validToken: (token) => isAccessTokenValid(token),
-});
-
+/** Created in `init`: it needs the open database and the Firebase session. */
 let engine: SyncEngine | null = null;
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -70,7 +64,7 @@ export const useAppStore = create<AppState>((set, get) => {
   const reconcile = async (pantry: PantryItem[]) => {
     const db = requireDb();
     const previous = get().shopping;
-    const next = reconcileShoppingList(previous, neededFromPantry(pantry), Crypto.randomUUID, Date.now());
+    const next = reconcileShoppingList(previous, neededFromPantry(pantry), Date.now());
     await replaceShopping(db, previous, next);
     set({ shopping: await listShopping(db) });
   };
@@ -90,13 +84,21 @@ export const useAppStore = create<AppState>((set, get) => {
     sync: { pending: 0, failed: 0, syncing: false },
 
     async init(db) {
-      engine = new SyncEngine({
-        outbox: sqliteOutbox(db),
-        api: remote,
-        session: secureSession,
-        isOnline: async () => (await NetInfo.fetch()).isConnected === true,
-        isLowPowerMode: isLowPowerModeEnabled,
-      });
+      // A Firebase failure must never block the app: it keeps working offline, without sync.
+      try {
+        const { auth, firestore } = initFirebase();
+        engine = new SyncEngine({
+          outbox: sqliteOutbox(db),
+          api: new FirestoreRemote(firestore, () => auth.currentUser?.uid ?? null),
+          session: firebaseSession(auth),
+          replica: sqliteReplica(db),
+          isOnline: async () => (await NetInfo.fetch()).isConnected === true,
+          isLowPowerMode: isLowPowerModeEnabled,
+        });
+      } catch (error) {
+        console.warn('[sync] Firebase init failed; sync disabled', error);
+        engine = null;
+      }
       set({ db, pantry: await listPantry(db), shopping: await listShopping(db) });
       await reconcile(get().pantry);
       set({ ready: true, sync: { ...get().sync, ...(await outboxCounts(db)) } });
@@ -122,18 +124,32 @@ export const useAppStore = create<AppState>((set, get) => {
     async addToList(name, quantity, unit) {
       const db = requireDb();
       const previous = get().shopping;
-      const key = normalizeName(name);
+      const cleanName = name.trim().slice(0, NAME_MAX);
+      const key = normalizeName(cleanName);
       const existing = previous.find((item) => normalizeName(item.name) === key && item.unit === unit);
       const now = Date.now();
       const next = existing
         ? previous.map((item) =>
             item.id === existing.id
-              ? { ...item, quantity: item.quantity + quantity, source: 'manual' as const, updatedAt: now }
+              ? {
+                  ...item,
+                  quantity: capQuantity(item.quantity + quantity),
+                  source: 'manual' as const,
+                  updatedAt: now,
+                }
               : item,
           )
         : [
             ...previous,
-            { id: Crypto.randomUUID(), name: name.trim(), quantity, unit, checked: false, source: 'manual' as const, updatedAt: now },
+            {
+              id: Crypto.randomUUID(),
+              name: cleanName,
+              quantity: capQuantity(quantity),
+              unit,
+              checked: false,
+              source: 'manual' as const,
+              updatedAt: now,
+            },
           ];
       await replaceShopping(db, previous, next);
       set({ shopping: await listShopping(db) });
@@ -161,7 +177,7 @@ export const useAppStore = create<AppState>((set, get) => {
           (p) => normalizeName(p.name) === normalizeName(bought.name) && p.unit === bought.unit,
         );
         const item: PantryItem = match
-          ? { ...match, quantity: match.quantity + bought.quantity, updatedAt: now }
+          ? { ...match, quantity: capQuantity(match.quantity + bought.quantity), updatedAt: now }
           : {
               id: Crypto.randomUUID(),
               name: bought.name,
@@ -189,6 +205,11 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         const last = await engine.flush();
         set({ sync: { ...(await outboxCounts(db)), syncing: false, last } });
+        if (last.pulled > 0) {
+          // Remote changes were written to SQLite: show them, then recompute the automatic list.
+          set({ pantry: await listPantry(db), shopping: await listShopping(db) });
+          await reconcile(get().pantry);
+        }
       } catch {
         set({ sync: { ...get().sync, ...(await outboxCounts(db)), syncing: false } });
       }

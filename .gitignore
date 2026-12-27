@@ -46,6 +46,12 @@ example
 /apps/mobile/modules/*/android/build/
 /apps/mobile/modules/*/android/.gradle/
 
+# Firebase project files (per project, not committed) and emulator output
+/apps/mobile/GoogleService-Info.plist
+/apps/mobile/google-services.json
+/apps/firebase/*-debug.log
+/apps/firebase/.firebase/
+
 # Local assistant guidance and flow files
 CLAUDE.md
 .claude/**

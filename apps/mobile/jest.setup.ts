@@ -38,3 +38,12 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
 jest.mock('@react-native-community/netinfo', () =>
   require('@react-native-community/netinfo/jest/netinfo-mock.js'),
 );
+
+/**
+ * React Native Firebase needs its native modules, which Jest doesn't have. Only
+ * src/sync/{firebase,firebase-session,firestore-remote}.ts import it. Their logic is
+ * tested through firestore-mapping.ts and FakeRemote instead.
+ */
+jest.mock('@react-native-firebase/app', () => ({}));
+jest.mock('@react-native-firebase/auth', () => ({}));
+jest.mock('@react-native-firebase/firestore', () => ({}));

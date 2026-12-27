@@ -10,6 +10,8 @@
     "lint": "npm run lint -w @despensa/mobile",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "e2e": "npm run e2e -w @despensa/mobile"
+    "e2e": "npm run e2e -w @despensa/mobile",
+    "test:rules": "npm run test:rules -w @despensa/firebase",
+    "emulators": "npm run emulators -w @despensa/firebase"
   }
 }

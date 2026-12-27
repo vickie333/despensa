@@ -1,10 +1,13 @@
+import { NAME_MAX, QTY_MAX } from '@despensa/shared';
+
 import { DONATION_POINTS, PRICES, RECIPES, STORES, DEFAULT_LOCATION } from '@/data/seed';
 import { matchDonationPoints, surplusItems } from '@/domain/donation';
 import { daysUntil, expiryLabel, expiryStatus, sortByExpiry } from '@/domain/expiry';
-import { normalizeName } from '@/domain/names';
+import { clampName } from '@/domain/clamp';
+import { autoItemId, normalizeName } from '@/domain/names';
 import { compareStores, formatBRL } from '@/domain/prices';
 import { suggestRecipes } from '@/domain/recipes';
-import { neededFromPantry, parseQuickAdd, reconcileShoppingList } from '@/domain/shopping';
+import { capQuantity, neededFromPantry, parseQuickAdd, reconcileShoppingList } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem } from '@/domain/types';
 
 const today = new Date(2026, 11, 17); // 17 Dec 2026, local time
@@ -63,9 +66,31 @@ describe('shopping list', () => {
     expect(needed).toEqual([{ name: 'Rice', quantity: 1.5, unit: 'kg' }]);
   });
 
-  it('keeps manual items, keeps ids and checks, and drops auto items no longer needed', () => {
-    let n = 0;
-    const createId = () => `new-${++n}`;
+  it('adds up pantry items with the same name and unit', () => {
+    const needed = neededFromPantry([
+      item({ name: 'Milk', id: 'a', quantity: 1, minQuantity: 2, unit: 'L' }),
+      item({ name: 'milk ', id: 'b', quantity: 0, minQuantity: 2, unit: 'L' }),
+      item({ name: 'Milk', id: 'c', quantity: 0, minQuantity: 1, unit: 'un' }),
+    ]);
+    expect(needed).toEqual([
+      { name: 'Milk', quantity: 3, unit: 'L' },
+      { name: 'Milk', quantity: 1, unit: 'un' },
+    ]);
+
+    const first = reconcileShoppingList([], needed, 100);
+    expect(new Set(first.map((i) => i.id)).size).toBe(2);
+    expect(reconcileShoppingList(first, needed, 200)).toEqual(first);
+  });
+
+  it('asks for nothing when another item of the same product covers the minimum', () => {
+    const needed = neededFromPantry([
+      item({ name: 'Milk', id: 'a', quantity: 1, minQuantity: 2, unit: 'L' }),
+      item({ name: 'Milk', id: 'b', quantity: 3, unit: 'L' }),
+    ]);
+    expect(needed).toEqual([]);
+  });
+
+  it('keeps manual items and checks, and drops auto items no longer needed', () => {
     const current = [
       listItem({ name: 'Rice', id: 'r', source: 'auto', quantity: 1, unit: 'kg', checked: true }),
       listItem({ name: 'Coffee', id: 'c', source: 'auto', quantity: 0.25, unit: 'kg' }),
@@ -78,14 +103,52 @@ describe('shopping list', () => {
         { name: 'feijao', quantity: 1, unit: 'kg' },
         { name: 'Milk', quantity: 2, unit: 'L' },
       ],
-      createId,
       100,
     );
     expect(next.map((i) => [i.id, i.name, i.quantity, i.checked, i.source])).toEqual([
-      ['r', 'Rice', 1.5, true, 'auto'],
-      ['new-1', 'Milk', 2, false, 'auto'],
+      ['auto-kg%3Arice', 'Rice', 1.5, true, 'auto'],
+      ['auto-L%3Amilk', 'Milk', 2, false, 'auto'],
       ['f', 'Feijão', 1, false, 'manual'],
     ]);
+  });
+});
+
+describe('automatic shopping item ids', () => {
+  it('reconcile gives auto items the same id on every device', () => {
+    const needed = [{ name: 'Milk', quantity: 2, unit: 'L' as const }];
+    const onFirstDevice = reconcileShoppingList([], needed, 100);
+    const onSecondDevice = reconcileShoppingList([], needed, 200);
+    expect(onFirstDevice[0].id).toBe('auto-L%3Amilk');
+    expect(onSecondDevice[0].id).toBe(onFirstDevice[0].id);
+  });
+
+  it('builds ids that are valid Firestore document ids, one per normalized name', () => {
+    expect(autoItemId('Feijão / Preto', 'kg')).toBe('auto-kg%3Afeijao%20%2F%20preto');
+    expect(autoItemId(' FEIJAO ', 'kg')).toBe(autoItemId('feijão', 'kg'));
+  });
+});
+
+describe('automatic items in different units', () => {
+  it('reconcile keeps two auto items for the same name in different units', () => {
+    const next = reconcileShoppingList(
+      [],
+      [
+        { name: 'Milk', quantity: 2, unit: 'L' },
+        { name: 'Milk', quantity: 3, unit: 'un' },
+      ],
+      100,
+    );
+    expect(next).toHaveLength(2);
+    expect(new Set(next.map((item) => item.id)).size).toBe(2);
+  });
+});
+
+describe('limits for legacy rows', () => {
+  it('clampName cuts to NAME_MAX and capQuantity to QTY_MAX', () => {
+    expect(clampName('a'.repeat(NAME_MAX + 20))).toHaveLength(NAME_MAX);
+    expect(clampName('  Rice  ')).toBe('Rice');
+    expect(capQuantity(QTY_MAX + 1)).toBe(QTY_MAX);
+    expect(capQuantity(5)).toBe(5);
   });
 });
 
@@ -158,5 +221,11 @@ describe('quick add', () => {
   it('rejects empty input and zero amounts', () => {
     expect(parseQuickAdd('   ')).toBeNull();
     expect(parseQuickAdd('Milk 0 L')).toBeNull();
+  });
+
+  it('rejects quantities over the limit and cuts long names', () => {
+    expect(parseQuickAdd('Rice 200000 kg')).toBeNull();
+    expect(parseQuickAdd('Rice 100000 kg')).toEqual({ name: 'Rice', quantity: 100_000, unit: 'kg' });
+    expect(parseQuickAdd(`${'a'.repeat(100)} 2 kg`)?.name).toHaveLength(80);
   });
 });

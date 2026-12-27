@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { validateItem } from '@/components/item-form';
+import { LoadError } from '@/components/load-error';
 import { formatQuantity, PantryRow } from '@/components/pantry-row';
 import { ShoppingRow } from '@/components/shopping-row';
 import { syncMessage, SyncStatusView } from '@/components/sync-status';
@@ -20,6 +21,16 @@ const milk: PantryItem = {
   updatedAt: 0,
 };
 
+describe('load error', () => {
+  it('explains the failure and lets the user retry', async () => {
+    const onRetry = jest.fn();
+    await render(<LoadError onRetry={onRetry} />);
+    expect(screen.getByText("Couldn't open your pantry")).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('sync status', () => {
   const base = { pending: 0, failed: 0, syncing: false, online: true };
 
@@ -33,7 +44,7 @@ describe('sync status', () => {
     expect(syncMessage({ ...base, pending: 3, online: false })).toBe(
       "Offline. 3 changes will sync when you're back online.",
     );
-    expect(syncMessage({ ...base, pending: 1, last: { pushed: 0, retrying: 0, failed: 0, skipped: 'low-power' } })).toBe(
+    expect(syncMessage({ ...base, pending: 1, last: { pushed: 0, pulled: 0, retrying: 0, failed: 0, skipped: 'low-power' } })).toBe(
       'Low power mode. 1 change waiting to sync.',
     );
   });
@@ -117,5 +128,12 @@ describe('item form validation', () => {
   it('rejects missing names, negative numbers and impossible dates', async () => {
     const { errors } = validateItem({ name: ' ', quantity: '-1', minQuantity: 'abc', expiresOn: '2026-02-30' });
     expect(Object.keys(errors).sort()).toEqual(['expiresOn', 'minQuantity', 'name', 'quantity']);
+  });
+
+  it('rejects quantities over 100000, which the server would refuse', async () => {
+    const { errors } = validateItem({ ...valid, quantity: '100001', minQuantity: '100001' });
+    expect(errors.quantity).toBe('Enter a number from 0 to 100000.');
+    expect(errors.minQuantity).toBe('Enter a number from 0 to 100000.');
+    expect(validateItem({ ...valid, quantity: '100000' }).errors).toEqual({});
   });
 });

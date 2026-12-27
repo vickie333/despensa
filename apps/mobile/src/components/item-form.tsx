@@ -1,4 +1,4 @@
-import { UNITS } from '@despensa/shared';
+import { NAME_MAX, QTY_MAX, UNITS } from '@despensa/shared';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
@@ -18,6 +18,7 @@ const CATEGORIES: [Category, string][] = [
   ['pantry', 'Pantry'],
   ['other', 'Other'],
 ];
+const QUANTITY_RANGE_ERROR = `Enter a number from 0 to ${QTY_MAX}.`;
 const EXPIRY_SHORTCUTS: [string, number | null][] = [
   ['3 days', 3],
   ['1 week', 7],
@@ -42,13 +43,18 @@ function isRealDate(value: string): boolean {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 }
 
+/** The limits come from the Firestore rules: a value outside them would never sync. */
+function isQuantityInRange(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= QTY_MAX;
+}
+
 export function validateItem(fields: { name: string; quantity: string; minQuantity: string; expiresOn: string }) {
   const errors: FormErrors = {};
   const quantity = Number(fields.quantity.replace(',', '.'));
   const minQuantity = fields.minQuantity.trim() === '' ? 0 : Number(fields.minQuantity.replace(',', '.'));
   if (!fields.name.trim()) errors.name = 'Enter a name.';
-  if (!Number.isFinite(quantity) || quantity < 0) errors.quantity = 'Enter a number, 0 or more.';
-  if (!Number.isFinite(minQuantity) || minQuantity < 0) errors.minQuantity = 'Enter a number, 0 or more.';
+  if (!isQuantityInRange(quantity)) errors.quantity = QUANTITY_RANGE_ERROR;
+  if (!isQuantityInRange(minQuantity)) errors.minQuantity = QUANTITY_RANGE_ERROR;
   const date = fields.expiresOn.trim();
   if (date && !isRealDate(date)) {
     errors.expiresOn = 'Use the format YYYY-MM-DD.';
@@ -105,7 +111,14 @@ export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Field label="Name" error={errors.name}>
-        <TextInput value={name} onChangeText={setName} style={inputStyle} testID="item-name" accessibilityLabel="Name" />
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          maxLength={NAME_MAX}
+          style={inputStyle}
+          testID="item-name"
+          accessibilityLabel="Name"
+        />
       </Field>
 
       <View style={styles.row}>
