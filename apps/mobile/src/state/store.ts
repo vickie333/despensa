@@ -4,6 +4,18 @@ import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { create } from 'zustand';
 
+import { createAccountService, type AccountService } from '@/account/account-service';
+import { type AccountState, canSync, needsResume } from '@/account/account-state';
+import type {
+  AccountProfile,
+  AccountResult,
+  AccountSnapshot,
+  AccountStore,
+  SignInOptions,
+  UnsyncedData,
+} from '@/account/account-types';
+import { googleIdentity } from '@/account/google-identity';
+import { sqliteAccountStore } from '@/data/account-store';
 import {
   deletePantryItem,
   listPantry,
@@ -19,6 +31,7 @@ import { normalizeName } from '@/domain/names';
 import { capQuantity, neededFromPantry, reconcileShoppingList } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem, Unit } from '@/domain/types';
 import { initFirebase } from '@/sync/firebase';
+import { firebaseAccount } from '@/sync/firebase-account';
 import { firebaseSession } from '@/sync/firebase-session';
 import { FirestoreRemote } from '@/sync/firestore-remote';
 import { type FlushResult, SyncEngine } from '@/sync/sync-engine';
@@ -31,12 +44,30 @@ export interface SyncState {
   last?: FlushResult;
 }
 
+export interface AccountView {
+  state: AccountState;
+  profile: AccountProfile | null;
+  /** An account action is running. */
+  busy: boolean;
+  inviteDismissed: boolean;
+  deletionFailed: boolean;
+}
+
+export type SignOutResult =
+  | { status: 'signed-out' }
+  | { status: 'failed' }
+  /** Data that could not be sent: signing out would lose it. `lowPower` says why. */
+  | ({ status: 'unsynced'; lowPower: boolean } & UnsyncedData);
+
 interface AppState {
   db: SQLiteDatabase | null;
   ready: boolean;
   pantry: PantryItem[];
   shopping: ShoppingItem[];
   sync: SyncState;
+  account: AccountView;
+  /** True only while a deletion the user asked for runs, never during the background checks. */
+  isDeletingAccount: boolean;
 
   init(db: SQLiteDatabase): Promise<void>;
   savePantry(item: PantryItem): Promise<void>;
@@ -48,10 +79,42 @@ interface AppState {
   storeChecked(): Promise<number>;
   /** Sends pending changes, then downloads remote ones. With `force`, waiting and failed ops are sent right away. */
   syncNow(options?: { force?: boolean }): Promise<void>;
+  signInWithGoogle(options: SignInOptions): Promise<AccountResult>;
+  /** Without `discardUnsynced`, it stops and reports the changes it could not send. */
+  signOut(options?: { discardUnsynced?: boolean }): Promise<SignOutResult>;
+  deleteAccount(): Promise<AccountResult>;
+  dismissAccountInvite(): Promise<void>;
+  /** Tries again to finish combining, signing out or deleting. */
+  retryAccount(): Promise<void>;
+  dismissDeletionFailure(): Promise<void>;
 }
 
-/** Created in `init`: it needs the open database and the Firebase session. */
+/** Created in `init`: they need the open database and the Firebase session. */
 let engine: SyncEngine | null = null;
+let accountStore: AccountStore | null = null;
+let accountService: AccountService | null = null;
+
+/** The sync run in progress, until what it downloaded is on screen. */
+let runningFlush: Promise<void> | null = null;
+/** Settling what a restart interrupted. Sync and account actions wait for it. */
+let restoring: Promise<unknown> = Promise.resolve();
+/** Reported by the session during a run, applied after it. */
+let lostSession: 'deleted' | 'expired' | null = null;
+/** Also reported during a run: a guest whose Firebase user is a Google one. */
+let hasSavedLogin = false;
+
+/** Firebase failed to start, so there is nothing to sign in to. */
+const ACCOUNT_UNAVAILABLE: AccountResult = { ok: false, reason: 'failed' };
+
+const isOnline = async () => (await NetInfo.fetch()).isConnected === true;
+
+const toAccountView = (snapshot: AccountSnapshot, busy: boolean): AccountView => ({
+  state: snapshot.state,
+  profile: snapshot.profile,
+  busy,
+  inviteDismissed: snapshot.inviteDismissed,
+  deletionFailed: snapshot.deletionFailed,
+});
 
 export const useAppStore = create<AppState>((set, get) => {
   const requireDb = () => {
@@ -76,32 +139,132 @@ export const useAppStore = create<AppState>((set, get) => {
     void get().syncNow();
   };
 
+  /** Shows what an account change left in SQLite. */
+  const showAccountChange = async (busy: boolean) => {
+    set({ account: { ...get().account, busy } });
+    const previousState = get().account.state;
+    try {
+      const db = requireDb();
+      if (!accountStore) return;
+      const snapshot = await accountStore.read();
+      const pantry = await listPantry(db);
+      const shopping = await listShopping(db);
+      const counts = await outboxCounts(db);
+      set({ account: toAccountView(snapshot, busy), pantry, shopping, sync: { ...get().sync, ...counts } });
+      if (!canSync(snapshot.state)) return;
+      await reconcile(pantry);
+      if (snapshot.state !== previousState) void get().syncNow();
+    } catch (error) {
+      console.warn('[account] could not reload the data', error);
+    }
+  };
+
+  const flushAndShow = async (db: SQLiteDatabase, syncEngine: SyncEngine) => {
+    set({ sync: { ...get().sync, syncing: true } });
+    try {
+      const last = await syncEngine.flush();
+      set({ sync: { ...(await outboxCounts(db)), syncing: false, last } });
+      if (last.pulled > 0) {
+        // Remote changes were written to SQLite: show them, then recompute the automatic list.
+        set({ pantry: await listPantry(db), shopping: await listShopping(db) });
+        await reconcile(get().pantry);
+      }
+    } catch {
+      set({ sync: { ...get().sync, ...(await outboxCounts(db)), syncing: false } });
+    }
+  };
+
+  /**
+   * The last chance to send changes before signing out, and what the user would lose without it.
+   * Null when the run found that the session is gone: there is nothing to sign out of.
+   */
+  const sendBeforeSigningOut = async (accounts: AccountStore) => {
+    let lowPower = false;
+    // With an expired session nothing can be sent, so there is no run.
+    if (get().account.state === 'linked') {
+      // A run already in progress may have started before the latest change.
+      await runningFlush;
+      await get().syncNow({ force: true });
+      if (get().account.state !== 'linked') return null;
+      lowPower = get().sync.last?.skipped === 'low-power';
+    }
+    return { ...(await accounts.countUnsynced()), lowPower };
+  };
+
+  /** Not part of `runningFlush`: the account actions wait for that one. */
+  const applyLostSession = async () => {
+    const reason = lostSession;
+    lostSession = null;
+    if (reason) await accountService?.handleSessionLoss(reason);
+  };
+
+  /** Also outside `runningFlush`. `restore` combines the phone with the Google account. */
+  const adoptSavedLogin = async () => {
+    if (!hasSavedLogin) return;
+    hasSavedLogin = false;
+    await accountService?.restore();
+  };
+
   return {
     db: null,
     ready: false,
     pantry: [],
     shopping: [],
     sync: { pending: 0, failed: 0, syncing: false },
+    account: { state: 'guest', profile: null, busy: false, inviteDismissed: true, deletionFailed: false },
+    isDeletingAccount: false,
 
     async init(db) {
+      const accounts = sqliteAccountStore(db);
+      accountStore = accounts;
+      const snapshot = await accounts.read();
       // A Firebase failure must never block the app: it keeps working offline, without sync.
       try {
         const { auth, firestore } = initFirebase();
+        const session = firebaseSession(auth, {
+          getAccountState: async () => (await accounts.read()).state,
+          onSessionLost: (reason) => {
+            lostSession = reason;
+          },
+          onSavedLogin: () => {
+            hasSavedLogin = true;
+          },
+        });
         engine = new SyncEngine({
           outbox: sqliteOutbox(db),
-          api: new FirestoreRemote(firestore, () => auth.currentUser?.uid ?? null),
-          session: firebaseSession(auth),
+          api: new FirestoreRemote(firestore, session.syncUid),
+          session,
           replica: sqliteReplica(db),
-          isOnline: async () => (await NetInfo.fetch()).isConnected === true,
+          isOnline,
           isLowPowerMode: isLowPowerModeEnabled,
+        });
+        const gateway = firebaseAccount(auth, firestore);
+        accountService = createAccountService({
+          store: accounts,
+          auth: gateway,
+          cloud: gateway,
+          identity: googleIdentity(),
+          isOnline,
+          waitForSyncIdle: async () => {
+            await runningFlush;
+          },
+          onChange: showAccountChange,
         });
       } catch (error) {
         console.warn('[sync] Firebase init failed; sync disabled', error);
         engine = null;
+        accountService = null;
       }
-      set({ db, pantry: await listPantry(db), shopping: await listShopping(db) });
+      set({
+        db,
+        account: toAccountView(snapshot, false),
+        pantry: await listPantry(db),
+        shopping: await listShopping(db),
+      });
       await reconcile(get().pantry);
       set({ ready: true, sync: { ...get().sync, ...(await outboxCounts(db)) } });
+      // Not awaited: it may need the network, and the app must open without it.
+      restoring = accountService?.restore() ?? Promise.resolve();
     },
 
     async savePantry(item) {
@@ -200,19 +363,61 @@ export const useAppStore = create<AppState>((set, get) => {
     async syncNow(options) {
       const db = get().db;
       if (!db || !engine) return;
-      if (options?.force) await retryNow(db);
-      set({ sync: { ...get().sync, syncing: true } });
-      try {
-        const last = await engine.flush();
-        set({ sync: { ...(await outboxCounts(db)), syncing: false, last } });
-        if (last.pulled > 0) {
-          // Remote changes were written to SQLite: show them, then recompute the automatic list.
-          set({ pantry: await listPantry(db), shopping: await listShopping(db) });
-          await reconcile(get().pantry);
-        }
-      } catch {
-        set({ sync: { ...get().sync, ...(await outboxCounts(db)), syncing: false } });
+      await restoring;
+      const { state } = get().account;
+      if (!canSync(state)) {
+        if (needsResume(state)) await accountService?.resume();
+        return;
       }
+      if (options?.force) await retryNow(db);
+      runningFlush ??= flushAndShow(db, engine).finally(() => {
+        runningFlush = null;
+      });
+      await runningFlush;
+      await applyLostSession();
+      await adoptSavedLogin();
+    },
+
+    async signInWithGoogle(options) {
+      await restoring;
+      return accountService ? accountService.signIn(options) : ACCOUNT_UNAVAILABLE;
+    },
+
+    async signOut({ discardUnsynced = false } = {}) {
+      await restoring;
+      if (!accountService || !accountStore) return { status: 'failed' };
+      if (!discardUnsynced) {
+        const unsynced = await sendBeforeSigningOut(accountStore);
+        if (!unsynced) return { status: 'failed' };
+        if (unsynced.count > 0) return { status: 'unsynced', ...unsynced };
+      }
+      const result = await accountService.signOut();
+      return { status: result.ok ? 'signed-out' : 'failed' };
+    },
+
+    async deleteAccount() {
+      set({ isDeletingAccount: true });
+      try {
+        await restoring;
+        return accountService ? await accountService.deleteAccount() : ACCOUNT_UNAVAILABLE;
+      } finally {
+        set({ isDeletingAccount: false });
+      }
+    },
+
+    async dismissAccountInvite() {
+      set({ account: { ...get().account, inviteDismissed: true } });
+      await accountStore?.dismissInvite();
+    },
+
+    async retryAccount() {
+      await restoring;
+      await accountService?.resume();
+    },
+
+    async dismissDeletionFailure() {
+      set({ account: { ...get().account, deletionFailed: false } });
+      await accountStore?.dismissDeletionFailure();
     },
   };
 });

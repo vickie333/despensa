@@ -82,6 +82,8 @@ function AppStack() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Pantry' }} />
       <Stack.Screen name="item/[id]" options={{ title: 'Item' }} />
       <Stack.Screen name="add" options={{ title: 'Add to pantry', presentation: 'modal' }} />
+      <Stack.Screen name="account" options={{ title: 'Account' }} />
+      <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
     </Stack>
   );
 }

@@ -121,7 +121,7 @@ async function clampLegacyRows(txn: SQLiteDatabase): Promise<void> {
   }
 }
 
-async function queueAllRows(txn: SQLiteDatabase): Promise<void> {
+export async function queueAllRows(txn: SQLiteDatabase): Promise<void> {
   const pantryRows = await txn.getAllAsync<PantryRow>('SELECT * FROM pantry_items');
   for (const row of pantryRows) {
     await enqueue(txn, 'pantry', row.id, 'upsert', JSON.stringify(toPantryItem(row)));
@@ -249,12 +249,14 @@ export function replaceShopping(
  * sent, and ops that gave up, are dropped: only the latest state needs to reach the server.
  * Ops waiting for a retry are kept, since the server may have applied them.
  */
-async function enqueue(
+export async function enqueue(
   db: SQLiteDatabase,
   entity: EntityType,
   entityId: string,
   kind: OutboxOp['kind'],
   payload: string | null,
+  /** The version of a delete. Defaults to now. */
+  createdAt?: number,
 ) {
   const now = Date.now();
   await db.runAsync(
@@ -265,7 +267,7 @@ async function enqueue(
   await db.runAsync(
     `INSERT INTO outbox (id, entity, entity_id, kind, payload, next_attempt_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [Crypto.randomUUID(), entity, entityId, kind, payload, now, now],
+    [Crypto.randomUUID(), entity, entityId, kind, payload, now, createdAt ?? now],
   );
 }
 
@@ -349,7 +351,7 @@ export async function retryNow(db: SQLiteDatabase): Promise<void> {
 
 // ---------- Pull (remote changes into SQLite) ----------
 
-const PULL_CURSOR_KEY = 'pull_cursor_ms';
+export const PULL_CURSOR_KEY = 'pull_cursor_ms';
 
 async function readLocalItem(db: SQLiteDatabase, entity: EntityType, id: string): Promise<PantryItem | ShoppingItem | null> {
   if (entity === 'pantry') {
@@ -366,13 +368,13 @@ async function hasLocalOp(db: SQLiteDatabase, entity: EntityType, id: string): P
 }
 
 // BEGIN applyRemote helpers (G3: nothing here may touch the outbox)
-async function deleteRemoteItem(txn: SQLiteDatabase, doc: RemoteDoc): Promise<void> {
+export async function deleteRemoteItem(txn: SQLiteDatabase, doc: Pick<RemoteDoc, 'entity' | 'id'>): Promise<void> {
   if (doc.entity === 'pantry') await txn.runAsync('DELETE FROM pantry_items WHERE id = ?', [doc.id]);
   else await txn.runAsync('DELETE FROM shopping_items WHERE id = ?', [doc.id]);
 }
 
 /** Writes the item of a remote doc. Never touches the outbox (G3). */
-async function writeRemoteItem(txn: SQLiteDatabase, doc: RemoteDoc): Promise<void> {
+export async function writeRemoteItem(txn: SQLiteDatabase, doc: RemoteDoc): Promise<void> {
   if (doc.entity === 'pantry') await writePantryRow(txn, doc.item as PantryItem);
   else await writeShoppingRow(txn, doc.item as ShoppingItem);
 }

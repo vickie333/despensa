@@ -41,9 +41,12 @@ jest.mock('@react-native-community/netinfo', () =>
 
 /**
  * React Native Firebase needs its native modules, which Jest doesn't have. Only
- * src/sync/{firebase,firebase-session,firestore-remote}.ts import it. Their logic is
+ * src/sync/{firebase,firebase-session,firestore-remote,firebase-account}.ts import it. Their logic is
  * tested through firestore-mapping.ts and FakeRemote instead.
  */
 jest.mock('@react-native-firebase/app', () => ({}));
 jest.mock('@react-native-firebase/auth', () => ({}));
 jest.mock('@react-native-firebase/firestore', () => ({}));
+
+/** Native module too. Only src/account/google-identity.ts imports it. */
+jest.mock('@react-native-google-signin/google-signin', () => ({}));

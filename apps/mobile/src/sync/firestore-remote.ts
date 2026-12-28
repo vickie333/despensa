@@ -30,6 +30,11 @@ import {
 const ENTITIES: EntityType[] = ['pantry', 'shopping'];
 const PULL_PAGE_SIZE = 500;
 
+/** Wraps each download request, for a caller that limits how long one may take. */
+export type RunRequest = <T>(request: Promise<T>) => Promise<T>;
+
+const runAsIs: RunRequest = (request) => request;
+
 /**
  * RemoteApi on Firestore: `users/{uid}/pantry/{id}` and `users/{uid}/shopping/{id}`.
  * Each push is one transaction that applies the last-write-wins rule (`isNewerVersion`);
@@ -39,6 +44,7 @@ export class FirestoreRemote implements RemoteApi {
   constructor(
     private readonly firestore: Firestore,
     private readonly getUid: () => string | null,
+    private readonly runRequest: RunRequest = runAsIs,
   ) {}
 
   async push(op: OutboxOp): Promise<PushResult> {
@@ -95,7 +101,7 @@ export class FirestoreRemote implements RemoteApi {
       ];
       if (lastSnapshot) constraints.push(startAfter(lastSnapshot));
 
-      const page = await getDocsFromServer(query(entityCollection, ...constraints));
+      const page = await this.runRequest(getDocsFromServer(query(entityCollection, ...constraints)));
       for (const snapshot of page.docs) {
         const remoteDoc = fromRemoteData(entity, snapshot.id, snapshot.data());
         if (remoteDoc) docs.push(remoteDoc);

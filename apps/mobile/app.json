@@ -58,6 +58,12 @@
       "@react-native-firebase/app",
       "@react-native-firebase/auth",
       [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosDependencyManager": "spm"
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "ios": {

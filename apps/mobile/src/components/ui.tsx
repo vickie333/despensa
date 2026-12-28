@@ -64,7 +64,7 @@ export function Screen({ title, right, children }: { title: string; right?: Reac
 
 interface ButtonProps extends Omit<PressableProps, 'style'> {
   label: string;
-  kind?: 'primary' | 'secondary' | 'danger' | 'plain';
+  kind?: 'primary' | 'secondary' | 'danger' | 'dangerFilled' | 'plain';
   loading?: boolean;
   style?: ViewStyle;
 }
@@ -75,6 +75,7 @@ export function Button({ label, kind = 'primary', loading, disabled, style, ...r
     primary: theme.accent,
     secondary: theme.surface,
     danger: theme.surface,
+    dangerFilled: theme.danger,
     plain: 'transparent',
   }[kind];
   const borderColor = kind === 'secondary' || kind === 'danger' ? theme.border : 'transparent';
@@ -82,6 +83,7 @@ export function Button({ label, kind = 'primary', loading, disabled, style, ...r
     primary: theme.onAccent,
     secondary: theme.text,
     danger: theme.danger,
+    dangerFilled: theme.onDanger,
     plain: theme.accentText,
   }[kind];
 
