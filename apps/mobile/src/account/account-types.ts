@@ -57,6 +57,8 @@ export interface CloudData {
   /** Every doc of the current user, tombstones included. */
   pullAll(): Promise<RemoteDoc[]>;
   deleteAllDocs(): Promise<void>;
+  /** A delete that has not ended yet, even if its deadline passed. */
+  hasRunningDelete(): boolean;
 }
 
 export interface AccountSnapshot {
@@ -82,6 +84,8 @@ export interface AccountStore {
   beginDeleting(): Promise<void>;
   markExpired(): Promise<void>;
   markAnonymousDocsDeleted(): Promise<void>;
+  /** Queues every row when the guest's anonymous uid is not the one they were last queued for. */
+  prepareGuestUpload(uid: string): Promise<void>;
   /** A guest's anonymous user became this account: every row is queued, in case the account lacks it. */
   finishFirstLink(profile: AccountProfile, uid: string): Promise<void>;
   /** The same account signed in again: the queue already holds what it lacks. */

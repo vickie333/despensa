@@ -25,6 +25,8 @@ const MERGING_PROFILE_KEY = 'merging_profile';
 const DELETION_FAILED_KEY = 'deletion_failed';
 const ANONYMOUS_DOCS_DELETED_KEY = 'anonymous_docs_deleted';
 const INVITE_DISMISSED_KEY = 'account_invite_dismissed';
+/** The anonymous user the phone's rows were last queued for. */
+const GUEST_UID_KEY = 'guest_uid';
 const FLAG_SET = '1';
 
 /** The account the phone's data belongs to. */
@@ -175,6 +177,17 @@ export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
     markExpired: () => moveTo('expired'),
 
     markAnonymousDocsDeleted: () => writeMeta(db, ANONYMOUS_DOCS_DELETED_KEY, FLAG_SET),
+
+    // The database can outlive the anonymous login: a backup restores one and not the other.
+    // Queued deletes are kept: under the same uid, a dropped one would bring its item back.
+    prepareGuestUpload: (uid) =>
+      inTransaction(async (txn) => {
+        if ((await readMeta(txn, GUEST_UID_KEY)) === uid) return;
+        await txn.runAsync(`DELETE FROM outbox WHERE kind = 'upsert'`);
+        await queueAllRows(txn);
+        await writeMeta(txn, PULL_CURSOR_KEY, '0');
+        await writeMeta(txn, GUEST_UID_KEY, uid);
+      }),
 
     // The rows may have been sent under another uid: after a restore from a backup, the database
     // comes back but the anonymous login does not. Sending them again changes nothing.

@@ -18,7 +18,15 @@ const signInWithGoogle = jest.fn<Promise<AccountResult>, [SignInOptions]>(async 
 
 async function renderAccount(account: Partial<AccountView>, { isDeletingAccount = false } = {}) {
   useAppStore.setState({
-    account: { state: 'linked', profile, busy: false, inviteDismissed: true, deletionFailed: false, ...account },
+    account: {
+      state: 'linked',
+      profile,
+      busy: false,
+      inviteDismissed: true,
+      deletionFailed: false,
+      isDeletionRunning: false,
+      ...account,
+    },
     isDeletingAccount,
     deleteAccount,
     dismissDeletionFailure,
@@ -144,6 +152,21 @@ describe('account screen, after a deletion', () => {
     expect(announce).toHaveBeenCalledWith(DELETION_FAILED);
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     expect(deleteAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that the deletion is still running, until it ends', async () => {
+    await renderAccount({ state: 'deleting', isDeletionRunning: true });
+
+    expect(screen.getByText(/^Your account is still being deleted\./)).toBeTruthy();
+    expect(screen.queryByText(DELETION_FAILED)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+
+    const { account } = useAppStore.getState();
+    const failed = { ...account, state: 'linked' as const, deletionFailed: true, isDeletionRunning: false };
+    await act(() => useAppStore.setState({ account: failed }));
+
+    expect(screen.getByText(DELETION_FAILED)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
   it('keeps the notice while the background check runs', async () => {

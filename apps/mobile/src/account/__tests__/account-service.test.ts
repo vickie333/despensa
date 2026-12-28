@@ -125,6 +125,7 @@ function memoryStore(scenario: Scenario) {
     beginDeleting: async () => moveTo('deleting', { deletionFailed: false }),
     markExpired: async () => moveTo('expired'),
     markAnonymousDocsDeleted: async () => patch({ anonymousDocsDeleted: true }),
+    prepareGuestUpload: async () => {},
     finishFirstLink: async (profile, uid) => {
       phone.requeued = true;
       moveTo('linked', owner(profile, uid));
@@ -192,6 +193,7 @@ function setup(scenario: Scenario = {}) {
   const cloud = {
     pullAll: jest.fn(async () => scenario.remoteDocs ?? []),
     deleteAllDocs: jest.fn(async () => {}),
+    hasRunningDelete: () => false,
   } satisfies CloudData;
 
   const identity = {
@@ -735,6 +737,7 @@ describe('G4', () => {
         getAccountState: async () => state,
         onSessionLost: () => {},
         onSavedLogin: () => {},
+        prepareGuestUpload: async () => {},
       });
       expect(await session.getToken()).toBeNull();
       expect(await session.refresh()).toBeNull();
@@ -745,6 +748,7 @@ describe('G4', () => {
       getAccountState: async () => 'guest',
       onSessionLost: () => {},
       onSavedLogin: () => {},
+      prepareGuestUpload: async () => {},
     });
     expect(await guestSession.getToken()).toBe('token');
     expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
@@ -756,6 +760,7 @@ describe('G4', () => {
       getAccountState: async () => 'guest',
       onSessionLost: () => {},
       onSavedLogin,
+      prepareGuestUpload: async () => {},
     });
 
     expect(await session.getToken()).toBeNull();
@@ -790,6 +795,7 @@ describe('G4', () => {
         getAccountState: async () => phone.snapshot.state,
         onSessionLost: (reason) => lost.push(reason),
         onSavedLogin: () => {},
+        prepareGuestUpload: async () => {},
       }),
       replica: new MemoryReplica(outbox),
       isOnline: async () => true,

@@ -194,6 +194,7 @@ describe('delete account view', () => {
   const base = {
     pantryCount: 24,
     listCount: 6,
+    stillRunning: false,
     notice: null,
     deleting: false,
     onDelete: jest.fn(),

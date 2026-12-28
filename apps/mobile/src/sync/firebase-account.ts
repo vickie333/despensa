@@ -60,14 +60,23 @@ export function firebaseAccount(auth: Auth, firestore: Firestore): AuthGateway &
     return user;
   };
 
+  const runningDeletes = new Set<Promise<unknown>>();
+  /** A delete keeps running after its deadline, so it is remembered until it really ends. */
+  const runDelete = <T>(request: Promise<T>): Promise<T> => {
+    runningDeletes.add(request);
+    const forget = () => runningDeletes.delete(request);
+    request.then(forget, forget);
+    return withTimeout(request);
+  };
+
   const deleteCollection = async (uid: string, entity: EntityType) => {
     const entityCollection = collection(firestore, 'users', uid, entity);
     while (true) {
       const page = await withTimeout(getDocsFromServer(query(entityCollection, limit(DELETE_PAGE_SIZE))));
       if (page.docs.length === 0) return;
-      // A transaction needs the server and is never queued offline, unlike a batch. A delete that
-      // missed its deadline cannot run later and remove rows that were uploaded again.
-      await withTimeout(
+      // A transaction needs the server and is never queued offline, unlike a batch. It can still
+      // end after its deadline: `runningDeletes` covers that.
+      await runDelete(
         runTransaction(firestore, async (transaction) => {
           for (const snapshot of page.docs) transaction.delete(snapshot.ref);
         }),
@@ -100,10 +109,13 @@ export function firebaseAccount(auth: Auth, firestore: Firestore): AuthGateway &
     },
 
     async deleteUser() {
-      await withTimeout(deleteUser(requireUser()));
+      await runDelete(deleteUser(requireUser()));
     },
 
     async checkSession() {
+      // How a running delete ends is not known yet. Answering now could upload everything again,
+      // and a delete that lands after that leaves docs nobody can delete.
+      if (runningDeletes.size > 0) throw new RequestTimeoutError();
       await withTimeout(reload(requireUser()));
     },
 
@@ -121,5 +133,7 @@ export function firebaseAccount(auth: Auth, firestore: Firestore): AuthGateway &
       const { uid } = requireUser();
       for (const entity of ENTITIES) await deleteCollection(uid, entity);
     },
+
+    hasRunningDelete: () => runningDeletes.size > 0,
   };
 }

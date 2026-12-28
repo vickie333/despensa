@@ -1,3 +1,5 @@
+import type { AccountState } from '@/account/account-state';
+
 import { firebaseSession } from '../firebase-session';
 import { FirestoreRemote } from '../firestore-remote';
 import { MemoryOutbox } from '../memory-outbox';
@@ -11,6 +13,7 @@ jest.mock('@react-native-firebase/auth', () => ({
     void Promise.resolve().then(listener);
     return () => {};
   },
+  reload: async () => {},
 }));
 
 /** The documents written, by path. `mockAfterWrite` stands for what happens in the meantime. */
@@ -51,14 +54,18 @@ function queuedDelete(entityId: string, createdAt: number): OutboxOp {
   };
 }
 
+const nativeAuth = (auth: unknown) => auth as Parameters<typeof firebaseSession>[0];
+
 /** A guest with two queued changes, syncing through the real session and remote. */
 function guestSync() {
   const auth = { currentUser: { uid: 'uid-anonymous', isAnonymous: true } };
   const onSavedLogin = jest.fn();
-  const session = firebaseSession(auth as unknown as Parameters<typeof firebaseSession>[0], {
+  const prepareGuestUpload = jest.fn<Promise<void>, [string]>(async () => {});
+  const session = firebaseSession(nativeAuth(auth), {
     getAccountState: async () => 'guest',
     onSessionLost: jest.fn(),
     onSavedLogin,
+    prepareGuestUpload,
   });
   const outbox = new MemoryOutbox();
   outbox.add(queuedDelete('milk', 1));
@@ -71,7 +78,7 @@ function guestSync() {
     isOnline: async () => true,
     isLowPowerMode: () => false,
   });
-  return { auth, session, outbox, engine, onSavedLogin };
+  return { auth, session, outbox, engine, onSavedLogin, prepareGuestUpload };
 }
 
 beforeEach(() => {
@@ -106,5 +113,80 @@ describe('a sign-in that lands during a guest run', () => {
     expect(mockWrittenPaths).toEqual(['users/uid-anonymous/pantry/milk', 'users/uid-anonymous/pantry/eggs']);
     expect(result).toMatchObject({ pushed: 2 });
     expect(onSavedLogin).not.toHaveBeenCalled();
+  });
+});
+
+describe('the upload of a guest', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function sessionFor(state: AccountState, isAnonymous: boolean) {
+    const prepareGuestUpload = jest.fn<Promise<void>, [string]>(async () => {});
+    const session = firebaseSession(nativeAuth({ currentUser: { uid: 'uid-ana', isAnonymous } }), {
+      getAccountState: async () => state,
+      onSessionLost: jest.fn(),
+      onSavedLogin: jest.fn(),
+      prepareGuestUpload,
+    });
+    return { session, prepareGuestUpload };
+  }
+
+  it('prepares the upload only for an anonymous guest', async () => {
+    const anonymousGuest = sessionFor('guest', true);
+    let hasPrepared = false;
+    anonymousGuest.prepareGuestUpload.mockImplementation(async () => {
+      await Promise.resolve();
+      hasPrepared = true;
+    });
+
+    expect(await anonymousGuest.session.getToken()).toBe('token');
+    expect(hasPrepared).toBe(true);
+    expect(anonymousGuest.prepareGuestUpload).toHaveBeenCalledWith('uid-ana');
+
+    const googleGuest = sessionFor('guest', false);
+    expect(await googleGuest.session.getToken()).toBeNull();
+    expect(googleGuest.prepareGuestUpload).not.toHaveBeenCalled();
+
+    const linked = sessionFor('linked', false);
+    expect(await linked.session.getToken()).toBe('token');
+    expect(linked.prepareGuestUpload).not.toHaveBeenCalled();
+  });
+
+  it('is not prepared by a token refresh, which happens in the middle of a run', async () => {
+    const { session, prepareGuestUpload } = sessionFor('guest', true);
+
+    expect(await session.refresh()).toBe('token');
+
+    expect(prepareGuestUpload).not.toHaveBeenCalled();
+  });
+
+  it('sends the rows it queued in the same run', async () => {
+    const { outbox, engine, prepareGuestUpload } = guestSync();
+    prepareGuestUpload.mockImplementation(async () => {
+      outbox.add(queuedDelete('rice', 3));
+    });
+
+    const result = await engine.flush();
+
+    expect(mockWrittenPaths).toEqual([
+      'users/uid-anonymous/pantry/milk',
+      'users/uid-anonymous/pantry/eggs',
+      'users/uid-anonymous/pantry/rice',
+    ]);
+    expect(result).toMatchObject({ pushed: 3 });
+  });
+
+  it('sends nothing when the rows cannot be queued', async () => {
+    const { session, outbox, engine, prepareGuestUpload } = guestSync();
+    prepareGuestUpload.mockRejectedValue(new Error('disk full'));
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await engine.flush();
+
+    expect(result).toMatchObject({ pushed: 0, skipped: 'signed-out' });
+    expect(session.syncUid()).toBeNull();
+    expect(mockWrittenPaths).toEqual([]);
+    expect(outbox.ops).toHaveLength(2);
   });
 });

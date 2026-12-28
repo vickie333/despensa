@@ -57,6 +57,7 @@ function AccountContent() {
 /** A deletion that is running, or one that stalled or failed. */
 function Deletion() {
   const isDeletingAccount = useAppStore((s) => s.isDeletingAccount);
+  const isDeletionRunning = useAppStore((s) => s.account.isDeletionRunning);
   const deleteAccount = useAppStore((s) => s.deleteAccount);
   const [failure, setFailure] = useState<AccountFailure | null>(null);
 
@@ -70,6 +71,7 @@ function Deletion() {
     <DeletionView
       attemptFailed={!isDeletingAccount}
       notice={failure ? deleteNotice(failure) : null}
+      stillRunning={isDeletionRunning}
       onRetry={() => void retry()}
     />
   );

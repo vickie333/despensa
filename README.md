@@ -162,7 +162,7 @@ npm run e2e            # Maestro, with the app installed on a simulator or emula
 
 - **Last-write-wins depends on device clocks.** `updatedAt` is the device clock, so a phone with a wrong clock can win a conflict it should lose. The server time is used only for the pull cursor, where clock skew would lose data.
 - **Anonymous accounts are not rate limited.** Anyone can create anonymous accounts without limit and use up the free Spark quota. Sync then stops until the daily reset; nothing is ever charged. App Check is planned.
-- **Orphaned anonymous accounts.** A user who uninstalls leaves an anonymous account and its data behind. Plain Firebase Auth does not clean up anonymous accounts (only Identity Platform does). On the free plan this only costs storage.
+- **Orphaned anonymous accounts.** A user who uninstalls leaves an anonymous account and its data behind. Restoring a backup on another phone leaves one behind too: the login is not part of the backup, so the pantry is sent again under a new anonymous account. Plain Firebase Auth does not clean up anonymous accounts (only Identity Platform does). On the free plan this only costs storage.
 - **A pull can race a user edit.** If a pull deletes a row at the same moment the user edits it, the edit uploads the row again. Both run in serialized SQLite transactions and the pull skips items with a pending operation, so this needs a narrow window.
 - **Changes arrive by polling.** Remote changes show up within about 30 s, not instantly. Realtime listeners were left out to keep one queue and the free quota (two queries per sync run).
 - **Expiry dates are typed by hand.** The next step is a barcode scanner (`expo-camera`) that fills the product and an estimated shelf life.

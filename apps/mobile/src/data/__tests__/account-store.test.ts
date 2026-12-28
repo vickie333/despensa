@@ -261,6 +261,80 @@ describe('linking', () => {
   });
 });
 
+describe('a guest whose anonymous user changed', () => {
+  /** A guest whose rows are all in the cloud: nothing queued and the cursor moved on. */
+  async function syncedGuest(storedUid: string | null = 'uid-old') {
+    const phone = await setup();
+    if (storedUid) await phone.store.prepareGuestUpload(storedUid);
+    await writeRemoteItem(phone.db, remoteDoc(pantryItem('milk', 'Milk')));
+    await writeRemoteItem(phone.db, remoteBread);
+    await phone.db.runAsync(`INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, '500')`, [PULL_CURSOR_KEY]);
+    return phone;
+  }
+
+  it('queues every row once and downloads from the start', async () => {
+    const { store, queuedIds, cursor } = await syncedGuest();
+
+    await store.prepareGuestUpload('uid-new');
+
+    expect(await queuedIds()).toEqual(['upsert bread', 'upsert milk']);
+    expect(await cursor()).toBe('0');
+  });
+
+  it('leaves the queue and the cursor alone for the same user', async () => {
+    const { store, queuedIds, cursor } = await syncedGuest();
+
+    await store.prepareGuestUpload('uid-old');
+
+    expect(await queuedIds()).toEqual([]);
+    expect(await cursor()).toBe('500');
+  });
+
+  it('queues every row once when no user was remembered', async () => {
+    const { store, queued, cursor } = await syncedGuest(null);
+
+    await store.prepareGuestUpload('uid-new');
+    const firstQueue = await queued();
+    await store.prepareGuestUpload('uid-new');
+
+    expect(firstQueue.map((op) => op.entity_id)).toEqual(['bread', 'milk']);
+    expect(await queued()).toEqual(firstQueue);
+    expect(await cursor()).toBe('0');
+  });
+
+  it('keeps a waiting and a failed delete', async () => {
+    const { db, store, queued, queuedIds } = await syncedGuest();
+    await deletePantryItem(db, 'gone-waiting');
+    await deletePantryItem(db, 'gone-failed');
+    await db.runAsync(`UPDATE outbox SET status = 'failed' WHERE entity_id = 'gone-failed'`);
+
+    await store.prepareGuestUpload('uid-new');
+
+    expect(await queuedIds()).toEqual([
+      'delete gone-failed',
+      'delete gone-waiting',
+      'upsert bread',
+      'upsert milk',
+    ]);
+    expect((await queued()).find((op) => op.entity_id === 'gone-failed')).toMatchObject({ status: 'failed' });
+  });
+
+  it('remembers nothing when queueing fails', async () => {
+    const { db, store, queuedIds, cursor } = await syncedGuest();
+    await db.execAsync(
+      `CREATE TRIGGER refuse_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+
+    await expect(store.prepareGuestUpload('uid-new')).rejects.toThrow('disk full');
+    expect(await cursor()).toBe('500');
+
+    await db.execAsync('DROP TRIGGER refuse_outbox');
+    await store.prepareGuestUpload('uid-new');
+
+    expect(await queuedIds()).toEqual(['upsert bread', 'upsert milk']);
+  });
+});
+
 describe('what only this phone has', () => {
   it('counts the pending and failed changes of a phone with an account', async () => {
     const { db, store, link } = await setup();
