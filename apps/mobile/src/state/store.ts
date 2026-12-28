@@ -11,6 +11,7 @@ import type {
   AccountResult,
   AccountSnapshot,
   AccountStore,
+  CloudData,
   SignInOptions,
   UnsyncedData,
 } from '@/account/account-types';
@@ -51,6 +52,8 @@ export interface AccountView {
   busy: boolean;
   inviteDismissed: boolean;
   deletionFailed: boolean;
+  /** The deletion passed its deadline, but the server may still finish it. */
+  isDeletionRunning: boolean;
 }
 
 export type SignOutResult =
@@ -93,6 +96,7 @@ interface AppState {
 let engine: SyncEngine | null = null;
 let accountStore: AccountStore | null = null;
 let accountService: AccountService | null = null;
+let cloudData: CloudData | null = null;
 
 /** The sync run in progress, until what it downloaded is on screen. */
 let runningFlush: Promise<void> | null = null;
@@ -114,6 +118,7 @@ const toAccountView = (snapshot: AccountSnapshot, busy: boolean): AccountView =>
   busy,
   inviteDismissed: snapshot.inviteDismissed,
   deletionFailed: snapshot.deletionFailed,
+  isDeletionRunning: snapshot.state === 'deleting' && (cloudData?.hasRunningDelete() ?? false),
 });
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -211,7 +216,14 @@ export const useAppStore = create<AppState>((set, get) => {
     pantry: [],
     shopping: [],
     sync: { pending: 0, failed: 0, syncing: false },
-    account: { state: 'guest', profile: null, busy: false, inviteDismissed: true, deletionFailed: false },
+    account: {
+      state: 'guest',
+      profile: null,
+      busy: false,
+      inviteDismissed: true,
+      deletionFailed: false,
+      isDeletionRunning: false,
+    },
     isDeletingAccount: false,
 
     async init(db) {
@@ -229,6 +241,7 @@ export const useAppStore = create<AppState>((set, get) => {
           onSavedLogin: () => {
             hasSavedLogin = true;
           },
+          prepareGuestUpload: (uid) => accounts.prepareGuestUpload(uid),
         });
         engine = new SyncEngine({
           outbox: sqliteOutbox(db),
@@ -239,6 +252,7 @@ export const useAppStore = create<AppState>((set, get) => {
           isLowPowerMode: isLowPowerModeEnabled,
         });
         const gateway = firebaseAccount(auth, firestore);
+        cloudData = gateway;
         accountService = createAccountService({
           store: accounts,
           auth: gateway,
@@ -254,6 +268,7 @@ export const useAppStore = create<AppState>((set, get) => {
         console.warn('[sync] Firebase init failed; sync disabled', error);
         engine = null;
         accountService = null;
+        cloudData = null;
       }
       set({
         db,

@@ -18,6 +18,8 @@ export interface SessionOptions {
   onSessionLost: (reason: 'deleted' | 'expired') => void;
   /** Called when a guest's Firebase user is a Google one: a sign-in that ended too late. */
   onSavedLogin: () => void;
+  /** Queues what this anonymous user may not have yet. Ends before the guest's token is given. */
+  prepareGuestUpload: (uid: string) => Promise<void>;
 }
 
 let authReady: Promise<void> | null = null;
@@ -47,11 +49,14 @@ export function whenAuthReady(auth: Auth): Promise<void> {
  * a deletion on another phone is noticed before anything is sent. In any other account state
  * there is no token, and nothing is sent.
  *
+ * Before a guest gets a token, the rows are queued if the anonymous user is a new one, so they
+ * go out in the same run.
+ *
  * `syncUid` is who to send to: the user the last token was issued for, or null once Firebase
  * is on another user, so a sign-in that lands during a run cannot redirect what is left of it.
  */
 export function firebaseSession(auth: Auth, options: SessionOptions): Session & { syncUid(): string | null } {
-  const { getAccountState, onSessionLost, onSavedLogin } = options;
+  const { getAccountState, onSessionLost, onSavedLogin, prepareGuestUpload } = options;
   // Listen from the start, so the restored user is not missed.
   void whenAuthReady(auth);
 
@@ -94,8 +99,16 @@ export function firebaseSession(auth: Auth, options: SessionOptions): Session & 
     return token;
   };
 
+  /** The engine reads the outbox after the token, so the queued rows go out in this run. */
+  const guestToken = async (): Promise<string | null> => {
+    const user = guestUser(await currentOrNewUser());
+    // `guestUser` only returns an anonymous user: nothing is queued for a Google account.
+    if (user) await prepareGuestUpload(user.uid);
+    return issueToken(user);
+  };
+
   const tokenFor = async (state: AccountState): Promise<string | null> => {
-    if (state === 'guest') return issueToken(guestUser(await currentOrNewUser()));
+    if (state === 'guest') return guestToken();
 
     const user = linkedUser();
     if (!user) return null;

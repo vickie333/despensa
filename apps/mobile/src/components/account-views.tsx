@@ -16,6 +16,9 @@ const GOOGLE_NOT_CONFIGURED_MESSAGE = "Google sign-in isn't set up in this build
 const COMBINING_FAILED_MESSAGE = "Couldn't finish combining. Your items are safe on this phone.";
 const DELETION_FAILED_MESSAGE = "Couldn't delete your account. Check your connection and try again.";
 
+const DELETION_RUNNING_MESSAGE =
+  "Your account is still being deleted. This can take a few minutes. If it doesn't finish, close the app and open it again.";
+
 const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`;
 
 /** The words for a failed account action. A cancelled one says nothing. */
@@ -193,11 +196,11 @@ export function ProgressView({ title, body }: { title: string; body?: string }) 
   );
 }
 
-/** What went wrong, and a way to try again. */
-function FailedAttemptView({ message, onRetry }: { message: string; onRetry: () => void }) {
+/** What went wrong, and a way to try again when that can help. */
+function FailedAttemptView({ message, onRetry }: { message: string; onRetry?: () => void }) {
   useAnnouncement(message);
   return (
-    <AccountLayout footer={<Button label="Try again" onPress={onRetry} />}>
+    <AccountLayout footer={onRetry && <Button label="Try again" onPress={onRetry} />}>
       <Text variant="heading" accessibilityRole="alert">
         {message}
       </Text>
@@ -224,9 +227,12 @@ export function MergingView({ attemptFailed, onRetry }: AttemptViewProps) {
 interface DeletionViewProps extends AttemptViewProps {
   /** Why the last retry failed. Null shows the general message. */
   notice: string | null;
+  /** The server may still finish it, so there is nothing to retry yet. */
+  stillRunning: boolean;
 }
 
-export function DeletionView({ attemptFailed, notice, onRetry }: DeletionViewProps) {
+export function DeletionView({ attemptFailed, notice, stillRunning, onRetry }: DeletionViewProps) {
+  if (attemptFailed && stillRunning) return <FailedAttemptView message={DELETION_RUNNING_MESSAGE} />;
   if (attemptFailed) return <FailedAttemptView message={notice ?? DELETION_FAILED_MESSAGE} onRetry={onRetry} />;
   return <ProgressView title="Deleting your account" />;
 }
@@ -320,23 +326,27 @@ interface DeleteAccountViewProps {
   listCount: number;
   notice: string | null;
   deleting: boolean;
+  /** Too late to keep the account, and nothing to retry: only the notice is shown. */
+  stillRunning: boolean;
   onDelete: () => void;
   onKeep: () => void;
 }
 
-export function DeleteAccountView({ pantryCount, listCount, notice, deleting, onDelete, onKeep }: DeleteAccountViewProps) {
+export function DeleteAccountView(props: DeleteAccountViewProps) {
+  const { pantryCount, listCount, notice, deleting, stillRunning, onDelete, onKeep } = props;
+  const choices = (
+    <>
+      {notice && <ErrorNotice message={notice} />}
+      <Text variant="caption" style={styles.centered}>
+        {"Google will ask you to confirm it's you."}
+      </Text>
+      <Button kind="dangerFilled" label="Delete account" loading={deleting} onPress={onDelete} />
+      <Button kind="secondary" label="Keep my account" disabled={deleting} onPress={onKeep} />
+    </>
+  );
   return (
     <AccountLayout
-      footer={
-        <>
-          {notice && <ErrorNotice message={notice} />}
-          <Text variant="caption" style={styles.centered}>
-            {"Google will ask you to confirm it's you."}
-          </Text>
-          <Button kind="dangerFilled" label="Delete account" loading={deleting} onPress={onDelete} />
-          <Button kind="secondary" label="Keep my account" disabled={deleting} onPress={onKeep} />
-        </>
-      }>
+      footer={stillRunning && !deleting ? <ErrorNotice message={DELETION_RUNNING_MESSAGE} /> : choices}>
       <Text variant="title" accessibilityRole="header">
         This deletes your pantry for good
       </Text>

@@ -6,9 +6,11 @@ import { firebaseAccount } from '@/sync/firebase-account';
 const mockDeleteUser = jest.fn();
 const mockRunTransaction = jest.fn();
 const mockGetDocsFromServer = jest.fn();
+const mockReload = jest.fn();
 
 jest.mock('@react-native-firebase/auth', () => ({
   deleteUser: () => mockDeleteUser(),
+  reload: () => mockReload(),
 }));
 jest.mock('@react-native-firebase/firestore', () => ({
   collection: (_firestore: unknown, ...path: string[]) => path.join('/'),
@@ -95,5 +97,67 @@ describe('firebaseAccount', () => {
     await jest.advanceTimersByTimeAsync(20_000);
 
     await rejection;
+  });
+});
+
+describe('checking the session while a delete is running', () => {
+  /** A request that ends only when the test says so, long after its deadline. */
+  function lateRequest() {
+    let resolve: () => void = () => {};
+    let reject: (error: Error) => void = () => {};
+    const request = new Promise<void>((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    });
+    return { request, resolve, reject };
+  }
+
+  /** Waits past the deadline of a request that got no answer. */
+  async function timeOut(request: Promise<unknown>) {
+    const rejection = expect(request).rejects.toBeInstanceOf(RequestTimeoutError);
+    await jest.advanceTimersByTimeAsync(20_000);
+    await rejection;
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockReload.mockResolvedValue(undefined);
+  });
+
+  it('does not check the session while the user delete is running', async () => {
+    mockDeleteUser.mockReturnValue(lateRequest().request);
+    const account = firebaseAccount(signedIn, firestore);
+    await timeOut(account.deleteUser());
+
+    await expect(account.checkSession()).rejects.toBeInstanceOf(RequestTimeoutError);
+
+    expect(mockReload).not.toHaveBeenCalled();
+  });
+
+  it('does not check the session while a page delete is running', async () => {
+    mockGetDocsFromServer.mockResolvedValue({ docs: [{ ref: 'milk' }] });
+    mockRunTransaction.mockReturnValue(lateRequest().request);
+    const account = firebaseAccount(signedIn, firestore);
+    await timeOut(account.deleteAllDocs());
+
+    await expect(account.checkSession()).rejects.toBeInstanceOf(RequestTimeoutError);
+
+    expect(mockReload).not.toHaveBeenCalled();
+  });
+
+  it.each(['resolves', 'rejects'] as const)('checks again once the late delete %s', async (ending) => {
+    const late = lateRequest();
+    mockDeleteUser.mockReturnValue(late.request);
+    const account = firebaseAccount(signedIn, firestore);
+    await timeOut(account.deleteUser());
+    expect(account.hasRunningDelete()).toBe(true);
+
+    if (ending === 'resolves') late.resolve();
+    else late.reject(new Error('network'));
+    await jest.advanceTimersByTimeAsync(0);
+    await account.checkSession();
+
+    expect(account.hasRunningDelete()).toBe(false);
+    expect(mockReload).toHaveBeenCalledTimes(1);
   });
 });

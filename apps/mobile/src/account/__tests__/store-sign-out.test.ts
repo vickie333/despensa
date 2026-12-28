@@ -7,6 +7,7 @@ import type { FlushResult } from '@/sync/sync-engine';
 
 /** What the store's sign-out decides. Everything around it is replaced. */
 let mockState: AccountState = 'linked';
+let mockHasRunningDelete = false;
 const mockFlush = jest.fn<Promise<FlushResult>, []>();
 const mockCountUnsynced = jest.fn<Promise<UnsyncedData>, []>();
 const mockSignOut = jest.fn(async () => ({ ok: true }));
@@ -31,7 +32,9 @@ jest.mock('@/account/account-service', () => ({
 }));
 jest.mock('@/account/google-identity', () => ({ googleIdentity: () => ({}) }));
 jest.mock('@/sync/firebase', () => ({ initFirebase: () => ({ auth: {}, firestore: {} }) }));
-jest.mock('@/sync/firebase-account', () => ({ firebaseAccount: () => ({}) }));
+jest.mock('@/sync/firebase-account', () => ({
+  firebaseAccount: () => ({ hasRunningDelete: () => mockHasRunningDelete }),
+}));
 jest.mock('@/sync/firebase-session', () => ({ firebaseSession: () => ({ syncUid: () => null }) }));
 jest.mock('@/sync/firestore-remote', () => ({ FirestoreRemote: class {} }));
 jest.mock('@/sync/sync-engine', () => ({
@@ -91,5 +94,25 @@ describe('signing out', () => {
 
     expect(mockCountUnsynced).not.toHaveBeenCalled();
     expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a deletion past its deadline', () => {
+  afterEach(() => {
+    mockHasRunningDelete = false;
+  });
+
+  it.each<[AccountState, boolean, boolean]>([
+    ['deleting', true, true],
+    ['deleting', false, false],
+    // Signing in also deletes docs, those of the anonymous account.
+    ['connecting', true, false],
+  ])('in %s with a running delete: %s, shows it as running: %s', async (state, hasRunningDelete, shown) => {
+    mockState = state;
+    mockHasRunningDelete = hasRunningDelete;
+
+    await useAppStore.getState().init({} as SQLiteDatabase);
+
+    expect(useAppStore.getState().account.isDeletionRunning).toBe(shown);
   });
 });
