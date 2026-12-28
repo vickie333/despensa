@@ -9,6 +9,8 @@ import { planApply } from '@/sync/apply-rule';
 import { selectDue } from '@/sync/select-due';
 import type { EntityType, LocalReplica, OutboxOp, OutboxStore, RemoteDoc } from '@/sync/types';
 
+import { inTransaction, queueWrite } from './write-queue';
+
 export const DATABASE_NAME = 'despensa.db';
 const SCHEMA_VERSION = 2;
 
@@ -72,7 +74,7 @@ async function migrateToVersion1(db: SQLiteDatabase): Promise<void> {
  * On a new install the tables are empty, so nothing is queued.
  */
 async function migrateToVersion2(db: SQLiteDatabase): Promise<void> {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await inTransaction(db, async (txn) => {
     await createSyncMeta(txn);
     // Clamp first: auto ids are built from the name, so they must use the trimmed one.
     await clampLegacyRows(txn);
@@ -172,14 +174,14 @@ function writePantryRow(db: SQLiteDatabase, item: PantryItem) {
 
 /** Saves the item and queues it for sync in the same transaction: both happen or neither. */
 export function savePantryItem(db: SQLiteDatabase, item: PantryItem): Promise<void> {
-  return db.withExclusiveTransactionAsync(async (txn) => {
+  return inTransaction(db, async (txn) => {
     await writePantryRow(txn, item);
     await enqueue(txn, 'pantry', item.id, 'upsert', JSON.stringify(item));
   });
 }
 
 export function deletePantryItem(db: SQLiteDatabase, id: string): Promise<void> {
-  return db.withExclusiveTransactionAsync(async (txn) => {
+  return inTransaction(db, async (txn) => {
     await txn.runAsync('DELETE FROM pantry_items WHERE id = ?', [id]);
     await enqueue(txn, 'pantry', id, 'delete', null);
   });
@@ -228,7 +230,7 @@ export function replaceShopping(
 ): Promise<void> {
   const before = new Map(previous.map((item) => [item.id, item]));
   const nextIds = new Set(next.map((item) => item.id));
-  return db.withExclusiveTransactionAsync(async (txn) => {
+  return inTransaction(db, async (txn) => {
     for (const item of previous) {
       if (nextIds.has(item.id)) continue;
       await txn.runAsync('DELETE FROM shopping_items WHERE id = ?', [item.id]);
@@ -321,16 +323,22 @@ export function sqliteOutbox(db: SQLiteDatabase): OutboxStore {
       return selectDue(rows.map(toOp), now);
     },
     async markDone(id) {
-      await db.runAsync('DELETE FROM outbox WHERE id = ?', [id]);
+      await queueWrite(() => db.runAsync('DELETE FROM outbox WHERE id = ?', [id]));
     },
     async markRetry(id, attempts, nextAttemptAt, error) {
-      await db.runAsync(
-        'UPDATE outbox SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE id = ?',
-        [attempts, nextAttemptAt, error, id],
+      await queueWrite(() =>
+        db.runAsync('UPDATE outbox SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE id = ?', [
+          attempts,
+          nextAttemptAt,
+          error,
+          id,
+        ]),
       );
     },
     async markFailed(id, error) {
-      await db.runAsync(`UPDATE outbox SET status = 'failed', last_error = ? WHERE id = ?`, [error, id]);
+      await queueWrite(() =>
+        db.runAsync(`UPDATE outbox SET status = 'failed', last_error = ? WHERE id = ?`, [error, id]),
+      );
     },
   };
 }
@@ -340,12 +348,14 @@ export function sqliteOutbox(db: SQLiteDatabase): OutboxStore {
  * go back in the queue with a fresh attempt count.
  */
 export async function retryNow(db: SQLiteDatabase): Promise<void> {
-  await db.runAsync(
-    `UPDATE outbox
-       SET attempts = CASE WHEN status = 'failed' THEN 0 ELSE attempts END,
-           status = 'pending',
-           next_attempt_at = ?`,
-    [Date.now()],
+  await queueWrite(() =>
+    db.runAsync(
+      `UPDATE outbox
+         SET attempts = CASE WHEN status = 'failed' THEN 0 ELSE attempts END,
+             status = 'pending',
+             next_attempt_at = ?`,
+      [Date.now()],
+    ),
   );
 }
 
@@ -391,13 +401,15 @@ export function sqliteReplica(db: SQLiteDatabase): LocalReplica {
     },
 
     async setCursor(ms) {
-      await db.runAsync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', [PULL_CURSOR_KEY, String(ms)]);
+      await queueWrite(() =>
+        db.runAsync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', [PULL_CURSOR_KEY, String(ms)]),
+      );
     },
 
     // BEGIN applyRemote
     async apply(docs: RemoteDoc[]) {
       let changed = 0;
-      await db.withExclusiveTransactionAsync(async (txn) => {
+      await inTransaction(db, async (txn) => {
         for (const doc of docs) {
           const local = await readLocalItem(txn, doc.entity, doc.id);
           const action = planApply(local, doc, await hasLocalOp(txn, doc.entity, doc.id));
