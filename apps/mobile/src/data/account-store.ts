@@ -15,6 +15,7 @@ import {
   queueAllRows,
   writeRemoteItem,
 } from './database';
+import { inTransaction, queueWrite } from './write-queue';
 
 /** The account lives in `sync_meta`, so it needs no schema migration. */
 export const STATE_KEY = 'account_state';
@@ -145,8 +146,7 @@ async function mergeIntoPhone(txn: SQLiteDatabase, remoteDocs: RemoteDoc[]): Pro
 }
 
 export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
-  const inTransaction = (work: (txn: SQLiteDatabase) => Promise<void>) => db.withExclusiveTransactionAsync(work);
-  const moveTo = (to: AccountState) => inTransaction((txn) => transitionAccount(txn, to));
+  const moveTo = (to: AccountState) => inTransaction(db, (txn) => transitionAccount(txn, to));
 
   return {
     async read(): Promise<AccountSnapshot> {
@@ -164,24 +164,24 @@ export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
     beginConnecting: () => moveTo('connecting'),
     // No uid yet: until the pantries are combined, this phone's data is not the account's.
     beginMerging: (profile) =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await writeMeta(txn, MERGING_PROFILE_KEY, JSON.stringify(profile));
         await transitionAccount(txn, 'merging');
       }),
     beginLeaving: () => moveTo('leaving'),
     beginDeleting: () =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await deleteMeta(txn, DELETION_FAILED_KEY);
         await transitionAccount(txn, 'deleting');
       }),
     markExpired: () => moveTo('expired'),
 
-    markAnonymousDocsDeleted: () => writeMeta(db, ANONYMOUS_DOCS_DELETED_KEY, FLAG_SET),
+    markAnonymousDocsDeleted: () => queueWrite(() => writeMeta(db, ANONYMOUS_DOCS_DELETED_KEY, FLAG_SET)),
 
     // The database can outlive the anonymous login: a backup restores one and not the other.
     // Queued deletes are kept: under the same uid, a dropped one would bring its item back.
     prepareGuestUpload: (uid) =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         if ((await readMeta(txn, GUEST_UID_KEY)) === uid) return;
         await txn.runAsync(`DELETE FROM outbox WHERE kind = 'upsert'`);
         await queueAllRows(txn);
@@ -192,15 +192,15 @@ export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
     // The rows may have been sent under another uid: after a restore from a backup, the database
     // comes back but the anonymous login does not. Sending them again changes nothing.
     finishFirstLink: (profile, uid) =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await requeueAllRows(txn);
         await linkAccount(txn, { uid, profile });
       }),
 
-    finishLink: (profile, uid) => inTransaction((txn) => linkAccount(txn, { uid, profile })),
+    finishLink: (profile, uid) => inTransaction(db, (txn) => linkAccount(txn, { uid, profile })),
 
     cancelConnecting: () =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         const wasLinked = (await readMeta(txn, UID_KEY)) !== null;
         if ((await readMeta(txn, ANONYMOUS_DOCS_DELETED_KEY)) === FLAG_SET) {
           await requeueAllRows(txn);
@@ -210,7 +210,7 @@ export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
       }),
 
     finishMerge: (remoteDocs, profile, uid) =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await mergeIntoPhone(txn, remoteDocs);
         await deleteMeta(txn, ANONYMOUS_DOCS_DELETED_KEY);
         // It may be another account: a failed deletion of the previous one is not its own.
@@ -219,26 +219,26 @@ export function sqliteAccountStore(db: SQLiteDatabase): AccountStore {
       }),
 
     failDeleting: () =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await requeueAllRows(txn);
         await writeMeta(txn, DELETION_FAILED_KEY, FLAG_SET);
         await transitionAccount(txn, 'linked');
       }),
 
     clearAndBecomeGuest: () =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await clearPhoneData(txn);
         await transitionAccount(txn, 'guest');
       }),
 
     clearAndFinishLink: (profile, uid) =>
-      inTransaction(async (txn) => {
+      inTransaction(db, async (txn) => {
         await clearPhoneData(txn);
         await transitionAccount(txn, 'linked', { uid, profile });
       }),
 
-    dismissInvite: () => writeMeta(db, INVITE_DISMISSED_KEY, FLAG_SET),
-    dismissDeletionFailure: () => deleteMeta(db, DELETION_FAILED_KEY),
+    dismissInvite: () => queueWrite(() => writeMeta(db, INVITE_DISMISSED_KEY, FLAG_SET)),
+    dismissDeletionFailure: () => queueWrite(() => deleteMeta(db, DELETION_FAILED_KEY)),
 
     async countUnsynced() {
       // Without a uid the pantries were never combined and the anonymous docs may be gone,

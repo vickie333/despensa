@@ -28,6 +28,7 @@ import {
   sqliteOutbox,
   sqliteReplica,
 } from '@/data/database';
+import { createSerialQueue } from '@/data/serial-queue';
 import { normalizeName } from '@/domain/names';
 import { capQuantity, neededFromPantry, reconcileShoppingList } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem, Unit } from '@/domain/types';
@@ -98,6 +99,12 @@ let accountStore: AccountStore | null = null;
 let accountService: AccountService | null = null;
 let cloudData: CloudData | null = null;
 
+/**
+ * The user's edits, one at a time. Each new value is worked out from the one on screen, so a
+ * second tap has to wait until the first one is saved and shown.
+ */
+const queueEdit = createSerialQueue();
+
 /** The sync run in progress, until what it downloaded is on screen. */
 let runningFlush: Promise<void> | null = null;
 /** Settling what a restart interrupted. Sync and account actions wait for it. */
@@ -142,6 +149,11 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ pantry: await listPantry(db) });
     await reconcile(get().pantry);
     void get().syncNow();
+  };
+
+  const saveAndShow = async (item: PantryItem) => {
+    await savePantryItem(requireDb(), { ...item, updatedAt: Date.now() });
+    await afterWrite();
   };
 
   /** Shows what an account change left in SQLite. */
@@ -282,98 +294,102 @@ export const useAppStore = create<AppState>((set, get) => {
       restoring = accountService?.restore() ?? Promise.resolve();
     },
 
-    async savePantry(item) {
-      await savePantryItem(requireDb(), { ...item, updatedAt: Date.now() });
-      await afterWrite();
-    },
+    savePantry: (item) => queueEdit(() => saveAndShow(item)),
 
-    async consume(id, amount = 1) {
-      const item = get().pantry.find((p) => p.id === id);
-      if (!item) return;
-      const quantity = Math.max(0, Math.round((item.quantity - amount) * 100) / 100);
-      await get().savePantry({ ...item, quantity });
-    },
+    consume: (id, amount = 1) =>
+      queueEdit(async () => {
+        const item = get().pantry.find((p) => p.id === id);
+        if (!item) return;
+        const quantity = Math.max(0, Math.round((item.quantity - amount) * 100) / 100);
+        await saveAndShow({ ...item, quantity });
+      }),
 
-    async removePantry(id) {
-      await deletePantryItem(requireDb(), id);
-      await afterWrite();
-    },
+    removePantry: (id) =>
+      queueEdit(async () => {
+        await deletePantryItem(requireDb(), id);
+        await afterWrite();
+      }),
 
-    async addToList(name, quantity, unit) {
-      const db = requireDb();
-      const previous = get().shopping;
-      const cleanName = name.trim().slice(0, NAME_MAX);
-      const key = normalizeName(cleanName);
-      const existing = previous.find((item) => normalizeName(item.name) === key && item.unit === unit);
-      const now = Date.now();
-      const next = existing
-        ? previous.map((item) =>
-            item.id === existing.id
-              ? {
-                  ...item,
-                  quantity: capQuantity(item.quantity + quantity),
-                  source: 'manual' as const,
-                  updatedAt: now,
-                }
-              : item,
-          )
-        : [
-            ...previous,
-            {
-              id: Crypto.randomUUID(),
-              name: cleanName,
-              quantity: capQuantity(quantity),
-              unit,
-              checked: false,
-              source: 'manual' as const,
-              updatedAt: now,
-            },
-          ];
-      await replaceShopping(db, previous, next);
-      set({ shopping: await listShopping(db) });
-      void get().syncNow();
-    },
+    addToList: (name, quantity, unit) =>
+      queueEdit(async () => {
+        const db = requireDb();
+        const previous = get().shopping;
+        const cleanName = name.trim().slice(0, NAME_MAX);
+        const key = normalizeName(cleanName);
+        const existing = previous.find((item) => normalizeName(item.name) === key && item.unit === unit);
+        const now = Date.now();
+        const next = existing
+          ? previous.map((item) =>
+              item.id === existing.id
+                ? {
+                    ...item,
+                    quantity: capQuantity(item.quantity + quantity),
+                    source: 'manual' as const,
+                    updatedAt: now,
+                  }
+                : item,
+            )
+          : [
+              ...previous,
+              {
+                id: Crypto.randomUUID(),
+                name: cleanName,
+                quantity: capQuantity(quantity),
+                unit,
+                checked: false,
+                source: 'manual' as const,
+                updatedAt: now,
+              },
+            ];
+        await replaceShopping(db, previous, next);
+        set({ shopping: await listShopping(db) });
+        void get().syncNow();
+      }),
 
-    async toggleListItem(id) {
-      const db = requireDb();
-      const previous = get().shopping;
-      const next = previous.map((item) =>
-        item.id === id ? { ...item, checked: !item.checked, updatedAt: Date.now() } : item,
-      );
-      await replaceShopping(db, previous, next);
-      set({ shopping: await listShopping(db) });
-      void get().syncNow();
-    },
-
-    async storeChecked() {
-      const db = requireDb();
-      const checked = get().shopping.filter((item) => item.checked);
-      if (checked.length === 0) return 0;
-      const now = Date.now();
-      for (const bought of checked) {
-        const match = get().pantry.find(
-          (p) => normalizeName(p.name) === normalizeName(bought.name) && p.unit === bought.unit,
+    toggleListItem: (id) =>
+      queueEdit(async () => {
+        const db = requireDb();
+        const previous = get().shopping;
+        const next = previous.map((item) =>
+          item.id === id ? { ...item, checked: !item.checked, updatedAt: Date.now() } : item,
         );
-        const item: PantryItem = match
-          ? { ...match, quantity: capQuantity(match.quantity + bought.quantity), updatedAt: now }
-          : {
-              id: Crypto.randomUUID(),
-              name: bought.name,
-              category: 'other',
-              quantity: bought.quantity,
-              minQuantity: 0,
-              unit: bought.unit,
-              expiresOn: null,
-              updatedAt: now,
-            };
-        await savePantryItem(db, item);
-      }
-      const previous = get().shopping;
-      await replaceShopping(db, previous, previous.filter((item) => !item.checked));
-      set({ shopping: await listShopping(db) });
-      await afterWrite();
-      return checked.length;
-    },
+        await replaceShopping(db, previous, next);
+        set({ shopping: await listShopping(db) });
+        void get().syncNow();
+      }),
+
+    storeChecked: () =>
+      queueEdit(async () => {
+        const db = requireDb();
+        const checked = get().shopping.filter((item) => item.checked);
+        if (checked.length === 0) return 0;
+        const now = Date.now();
+        for (const bought of checked) {
+          const match = get().pantry.find(
+            (p) => normalizeName(p.name) === normalizeName(bought.name) && p.unit === bought.unit,
+          );
+          const item: PantryItem = match
+            ? { ...match, quantity: capQuantity(match.quantity + bought.quantity), updatedAt: now }
+            : {
+                id: Crypto.randomUUID(),
+                name: bought.name,
+                category: 'other',
+                quantity: bought.quantity,
+                minQuantity: 0,
+                unit: bought.unit,
+                expiresOn: null,
+                updatedAt: now,
+              };
+          await savePantryItem(db, item);
+        }
+        const previous = get().shopping;
+        // An item checked while these were saved is not in the pantry yet, so it stays on the list.
+        const storedIds = new Set(checked.map((item) => item.id));
+        await replaceShopping(db, previous, previous.filter((item) => !storedIds.has(item.id)));
+        set({ shopping: await listShopping(db) });
+        await afterWrite();
+        return checked.length;
+      }),
 
     async syncNow(options) {
       const db = get().db;
