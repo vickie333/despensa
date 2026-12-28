@@ -9,7 +9,8 @@ export interface NeededItem {
   unit: Unit;
 }
 
-const nameAndUnitKey = (name: string, unit: Unit) => `${unit}:${normalizeName(name)}`;
+/** Two items with the same key are the same product. */
+export const nameAndUnitKey = (name: string, unit: Unit) => `${unit}:${normalizeName(name)}`;
 
 /** Caps a quantity at what `firestore.rules` accepts. */
 export const capQuantity = (quantity: number) => Math.min(quantity, QTY_MAX);

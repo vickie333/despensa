@@ -1,0 +1,54 @@
+# Emulator builds only: run `npm run emulators` and build with EXPO_PUBLIC_FIREBASE_EMULATOR=1.
+# Signs in with the fake Google identity, then signs out, which leaves the phone empty.
+appId: com.vickie333.despensa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+# iOS keeps the Firebase login after clearing app data: sign out first.
+- tapOn:
+    id: "account-button"
+- runFlow:
+    when:
+      visible: "ana.torres@example.com"
+    commands:
+      - tapOn: "Sign out"
+      - extendedWaitUntil:
+          visible: "Continue with Google"
+          timeout: 30000
+# Relaunch instead of the header back button, whose label differs per platform.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Pantry"
+    timeout: 15000
+- tapOn: "Add"
+- tapOn:
+    id: "item-name"
+- inputText: "Avocado"
+# The keyboard stays open and covers the save button. A tap on a plain label
+# dismisses it (the form's ScrollView uses keyboardShouldPersistTaps="handled").
+- tapOn: "Expires on"
+- scrollUntilVisible:
+    element:
+      id: "item-save"
+    direction: DOWN
+- tapOn:
+    id: "item-save"
+- tapOn:
+    id: "account-button"
+- tapOn: "Continue with Google"
+- extendedWaitUntil:
+    visible: "ana.torres@example.com"
+    timeout: 30000
+- tapOn: "Sign out"
+- extendedWaitUntil:
+    visible: "Continue with Google"
+    timeout: 30000
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Your pantry is empty"
+    timeout: 15000

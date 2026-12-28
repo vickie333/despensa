@@ -1,14 +1,17 @@
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { AccountInvite } from '@/components/account-invite';
 import { PantryRow } from '@/components/pantry-row';
 import { SyncStatus } from '@/components/sync-status';
 import { Button, EmptyState, Screen, Separator, Text } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { buildRows } from '@/domain/pantry-sections';
+import { useTheme } from '@/hooks/use-theme';
 import { useToday } from '@/hooks/use-today';
 import { useAppStore } from '@/state/store';
 
@@ -17,6 +20,7 @@ export default function PantryScreen() {
   const consume = useAppStore((s) => s.consume);
   const removePantry = useAppStore((s) => s.removePantry);
   const today = useToday();
+  const theme = useTheme();
 
   const rows = useMemo(() => buildRows(pantry, today), [pantry, today]);
 
@@ -38,8 +42,23 @@ export default function PantryScreen() {
   );
 
   return (
-    <Screen title="Pantry" right={<Button kind="plain" label="Add" onPress={() => router.push('/add')} />}>
+    <Screen
+      title="Pantry"
+      right={
+        <View style={styles.actions}>
+          <Button kind="plain" label="Add" onPress={() => router.push('/add')} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Account"
+            testID="account-button"
+            onPress={() => router.push('/account')}
+            style={styles.accountButton}>
+            <SymbolView name={{ ios: 'person.crop.circle', android: 'account_circle' }} size={26} tintColor={theme.accentText} />
+          </Pressable>
+        </View>
+      }>
       <SyncStatus />
+      <AccountInvite />
       <FlashList
         data={rows}
         keyExtractor={(row) => (row.type === 'header' ? `h-${row.title}` : row.item.id)}
@@ -68,6 +87,8 @@ export default function PantryScreen() {
 }
 
 const styles = StyleSheet.create({
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accountButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   content: { paddingBottom: Spacing.xl },
   header: { paddingHorizontal: Spacing.md, paddingTop: Spacing.lg, paddingBottom: Spacing.xs },
   headerText: { letterSpacing: 0.5 },
