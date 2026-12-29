@@ -19,22 +19,6 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
-/** Swipe gestures are covered by the Maestro flow; here the actions render inline. */
-jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
-  const React = require('react');
-  const Swipeable = React.forwardRef(
-    (
-      props: { children: React.ReactNode; renderLeftActions?: () => React.ReactNode; renderRightActions?: () => React.ReactNode },
-      ref: React.Ref<unknown>,
-    ) => {
-      React.useImperativeHandle(ref, () => ({ close: () => {}, openLeft: () => {}, openRight: () => {}, reset: () => {} }));
-      return React.createElement(React.Fragment, null, props.renderLeftActions?.(), props.children, props.renderRightActions?.());
-    },
-  );
-  Swipeable.displayName = 'MockSwipeable';
-  return { __esModule: true, default: Swipeable };
-});
-
 jest.mock('@react-native-community/netinfo', () =>
   require('@react-native-community/netinfo/jest/netinfo-mock.js'),
 );

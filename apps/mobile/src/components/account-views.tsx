@@ -1,4 +1,4 @@
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import type { SymbolViewProps } from 'expo-symbols';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,9 @@ import { useAnnouncement } from '@/hooks/use-announcement';
 import { useTheme } from '@/hooks/use-theme';
 
 import { GoogleButton } from './google-button';
+import { Icon } from './icon';
+import { ProductArt } from './product-art';
+import { Plank } from './shelf';
 import { Button, Separator, Text } from './ui';
 
 const WHERE_DELETED_ITEMS_ARE = 'On this phone and in your account';
@@ -81,7 +84,7 @@ function AccountLayout({ children, footer }: { children: ReactNode; footer?: Rea
 function Card({ children }: { children: ReactNode }) {
   const theme = useTheme();
   return (
-    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>{children}</View>
+    <View style={[styles.card, { backgroundColor: theme.surface }]}>{children}</View>
   );
 }
 
@@ -92,7 +95,7 @@ function ErrorNotice({ message }: { message: string }) {
     <View
       accessible
       accessibilityRole="alert"
-      style={[styles.notice, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      style={[styles.notice, { backgroundColor: theme.surface }]}>
       <View style={[styles.dot, { backgroundColor: theme.danger }]} />
       <Text variant="secondary" color="text" style={styles.flexible}>
         {message}
@@ -105,7 +108,7 @@ function Benefit({ icon, title, body }: { icon: SymbolViewProps['name']; title: 
   const theme = useTheme();
   return (
     <View style={styles.benefit}>
-      <SymbolView name={icon} size={24} tintColor={theme.accentText} />
+      <Icon name={icon} size={24} tintColor={theme.accentText} />
       <View style={styles.flexible}>
         <Text variant="bodyStrong">{title}</Text>
         <Text variant="secondary">{body}</Text>
@@ -149,14 +152,16 @@ export function SignInView({ variant, notice, loading, onContinue, signOut }: Si
           )}
         </>
       }>
-      <Text variant="title" accessibilityRole="header">
-        {isGuest ? 'Keep your pantry when you change phones' : 'Sign in again'}
-      </Text>
-      <Text variant="secondary">
-        {isGuest
-          ? 'Right now this pantry can only be opened on this phone.'
-          : "Your session ended. Your pantry is still on this phone, but changes won't sync until you sign in."}
-      </Text>
+      <SignInCard>
+        <Text variant="title" accessibilityRole="header">
+          {isGuest ? 'Keep your pantry when you change phones' : 'Sign in again'}
+        </Text>
+        <Text variant="secondary">
+          {isGuest
+            ? 'Right now this pantry can only be opened on this phone.'
+            : "Your session ended. Your pantry is still on this phone, but changes won't sync until you sign in."}
+        </Text>
+      </SignInCard>
       {isGuest && (
         <Card>
           <Benefit
@@ -172,6 +177,27 @@ export function SignInView({ variant, notice, loading, onContinue, signOut }: Si
         </Card>
       )}
     </AccountLayout>
+  );
+}
+
+/** The names whose drawings stand on the sign-in card. */
+const SIGN_IN_SHELF = ['Milk', 'Coffee', 'Eggs', 'Rice'];
+
+/** The card that says what signing in is for, with a small shelf at its foot. */
+function SignInCard({ children }: { children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.signInCard, { backgroundColor: theme.ground }]}>
+      <View style={styles.signInText}>{children}</View>
+      <View>
+        <View style={styles.signInShelf}>
+          {SIGN_IN_SHELF.map((name) => (
+            <ProductArt key={name} name={name} size={62} />
+          ))}
+        </View>
+        <Plank />
+      </View>
+    </View>
   );
 }
 
@@ -370,13 +396,15 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, padding: Spacing.md, gap: Spacing.md },
   centeredContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl, gap: Spacing.md },
   footer: { marginTop: 'auto', gap: 12 },
-  card: { borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md, gap: 12 },
+  card: { borderRadius: Radius.card, padding: Spacing.md, gap: 12 },
+  signInCard: { borderRadius: Radius.card, overflow: 'hidden', gap: Spacing.md },
+  signInText: { paddingHorizontal: Spacing.md, paddingTop: Spacing.md, gap: Spacing.sm },
+  signInShelf: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-end' },
   notice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    borderWidth: 1,
-    borderRadius: Radius.md,
+    borderRadius: Radius.card,
     paddingHorizontal: Spacing.md,
     paddingVertical: 12,
   },

@@ -4,6 +4,7 @@ export type ExpiryStatus = 'expired' | 'soon' | 'ok' | 'none';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SOON_DAYS = 3;
+const URGENT_DAYS = 1;
 
 /** Midnight UTC of a YYYY-MM-DD date, so comparisons ignore the time of day. */
 function startOfDayUtc(isoDate: string): number {
@@ -39,6 +40,30 @@ export function expiryLabel(item: Pick<PantryItem, 'expiresOn'>, today: Date): s
   if (days === 0) return 'Expires today';
   if (days === 1) return 'Expires tomorrow';
   return `${days} days left`;
+}
+
+/** The few words that fit under a product on a shelf. */
+export function shortExpiryLabel(item: Pick<PantryItem, 'expiresOn'>, today: Date): string {
+  if (!item.expiresOn) return 'No date';
+  const days = daysUntil(item.expiresOn, today);
+  if (days < 0) return 'Expired';
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  return `${days} days`;
+}
+
+/** Expired, today or tomorrow: these get a red badge. */
+export function isUrgent(item: Pick<PantryItem, 'expiresOn'>, today: Date): boolean {
+  if (!item.expiresOn) return false;
+  return daysUntil(item.expiresOn, today) <= URGENT_DAYS;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-12-28" becomes "28 Dec 2026". */
+export function formatDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
 }
 
 /** Expiring first, then by name. Items without a date go last. */

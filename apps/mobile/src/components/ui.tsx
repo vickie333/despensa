@@ -1,20 +1,43 @@
-import type { ReactNode } from 'react';
+import type { SymbolViewProps } from 'expo-symbols';
+import { type ReactNode, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   type PressableProps,
+  type StyleProp,
   StyleSheet,
   Text as RNText,
+  TextInput,
+  type TextInputProps,
   type TextProps as RNTextProps,
   View,
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/icon';
 import { Fonts, Radius, Spacing, type ThemeColors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 type Variant = 'title' | 'heading' | 'body' | 'bodyStrong' | 'secondary' | 'caption';
+
+/**
+ * Titles and button labels are large already: past this they break words apart and push the
+ * content off the screen.
+ */
+const LARGE_TYPE_MAX_SCALE = 1.6;
+/** Keeps a heading smaller than the title of its screen. */
+const HEADING_MAX_SCALE = 2;
+/** The native header does not grow with the text. */
+export const HEADER_MAX_SCALE = 1.2;
+/** Product names and their captions stand in narrow columns: past this they break inside a word. */
+export const NARROW_COLUMN_MAX_SCALE = 2;
+
+const VARIANT_MAX_SCALES: Partial<Record<Variant, number>> = {
+  title: LARGE_TYPE_MAX_SCALE,
+  heading: HEADING_MAX_SCALE,
+};
 
 export interface TextProps extends RNTextProps {
   variant?: Variant;
@@ -25,7 +48,13 @@ export interface TextProps extends RNTextProps {
 export function Text({ variant = 'body', color, style, ...rest }: TextProps) {
   const theme = useTheme();
   const defaultColor = variant === 'secondary' || variant === 'caption' ? 'textSecondary' : 'text';
-  return <RNText style={[{ color: theme[color ?? defaultColor] }, textStyles[variant], style]} {...rest} />;
+  return (
+    <RNText
+      maxFontSizeMultiplier={VARIANT_MAX_SCALES[variant]}
+      style={[{ color: theme[color ?? defaultColor] }, textStyles[variant], style]}
+      {...rest}
+    />
+  );
 }
 
 const textStyles = StyleSheet.create({
@@ -37,24 +66,69 @@ const textStyles = StyleSheet.create({
   caption: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17 },
 });
 
-/** Shared look of every text input: geometry and font here, colors from the theme. */
-export function useInputStyle() {
+/** The smallest target of each platform. */
+export const TOUCH_TARGET = Platform.OS === 'android' ? 48 : 44;
+
+interface InputProps extends Omit<TextInputProps, 'style'> {
+  /** Drawn inside the field, before the text. */
+  icon?: SymbolViewProps['name'];
+  hasError?: boolean;
+  /** For a short value, like a number between two buttons. */
+  centered?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+/** The only text input: a soft field with a ring while it has the focus. */
+export function Input({ icon, hasError, centered, style, onFocus, onBlur, ...rest }: InputProps) {
   const theme = useTheme();
-  return [
-    styles.input,
-    { backgroundColor: theme.surface, borderColor: theme.controlBorder, color: theme.text },
-  ];
+  const [isFocused, setFocused] = useState(false);
+
+  let borderColor = 'transparent';
+  if (isFocused) borderColor = theme.accent;
+  if (hasError) borderColor = theme.danger;
+
+  return (
+    <View style={[styles.field, { backgroundColor: theme.field, borderColor }, style]}>
+      {icon && <Icon name={icon} size={18} tintColor={theme.textSecondary} />}
+      <TextInput
+        placeholderTextColor={theme.textSecondary}
+        onFocus={(event) => {
+          setFocused(true);
+          onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setFocused(false);
+          onBlur?.(event);
+        }}
+        style={[styles.input, centered && styles.centeredInput, { color: theme.text }]}
+        {...rest}
+      />
+    </View>
+  );
 }
 
 /** Tab screen container with a large title. */
-export function Screen({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+export function Screen({
+  title,
+  subtitle,
+  right,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
   const theme = useTheme();
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: theme.background }]}>
       <View style={styles.header}>
-        <Text variant="title" accessibilityRole="header">
-          {title}
-        </Text>
+        <View style={styles.headerText}>
+          <Text variant="title" accessibilityRole="header">
+            {title}
+          </Text>
+          {subtitle && <Text variant="secondary">{subtitle}</Text>}
+        </View>
         {right}
       </View>
       {children}
@@ -62,44 +136,95 @@ export function Screen({ title, right, children }: { title: string; right?: Reac
   );
 }
 
-interface ButtonProps extends Omit<PressableProps, 'style'> {
-  label: string;
-  kind?: 'primary' | 'secondary' | 'danger' | 'dangerFilled' | 'plain';
-  loading?: boolean;
-  style?: ViewStyle;
+interface IconButtonProps extends Omit<PressableProps, 'style' | 'children'> {
+  icon: SymbolViewProps['name'];
+  accessibilityLabel: string;
+  color?: keyof ThemeColors;
+  background?: keyof ThemeColors;
 }
 
-export function Button({ label, kind = 'primary', loading, disabled, style, ...rest }: ButtonProps) {
+function pressableOpacity(disabled: boolean, pressed: boolean): number {
+  if (disabled) return 0.4;
+  if (pressed) return 0.7;
+  return 1;
+}
+
+/** A round button with only an icon. */
+export function IconButton({ icon, color = 'onGround', background = 'ground', disabled, ...rest }: IconButtonProps) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      style={({ pressed }) => [
+        styles.iconButton,
+        { backgroundColor: theme[background], opacity: pressableOpacity(!!disabled, pressed) },
+      ]}
+      {...rest}>
+      <Icon name={icon} size={22} tintColor={theme[color]} />
+    </Pressable>
+  );
+}
+
+interface ButtonProps extends Omit<PressableProps, 'style'> {
+  label: string;
+  /** `panel` is for a button on a dark panel. */
+  kind?: 'primary' | 'secondary' | 'danger' | 'dangerFilled' | 'plain' | 'panel';
+  icon?: SymbolViewProps['name'];
+  /** In place of the color of its kind, for a background where that one reads poorly. */
+  labelColor?: keyof ThemeColors;
+  loading?: boolean;
+  maxFontSizeMultiplier?: number;
+  style?: StyleProp<ViewStyle>;
+}
+
+export function Button(props: ButtonProps) {
+  const { label, kind = 'primary', icon, labelColor, loading, disabled, style, ...rest } = props;
+  const { maxFontSizeMultiplier = LARGE_TYPE_MAX_SCALE, ...pressableProps } = rest;
   const theme = useTheme();
   const background = {
     primary: theme.accent,
-    secondary: theme.surface,
+    secondary: theme.ground,
     danger: theme.surface,
     dangerFilled: theme.danger,
     plain: 'transparent',
+    panel: theme.panelButton,
   }[kind];
-  const borderColor = kind === 'secondary' || kind === 'danger' ? theme.border : 'transparent';
-  const color = {
+  const borderColor = kind === 'danger' ? theme.border : 'transparent';
+  const kindColor = {
     primary: theme.onAccent,
-    secondary: theme.text,
+    secondary: theme.onGround,
     danger: theme.danger,
     dangerFilled: theme.onDanger,
     plain: theme.accentText,
+    panel: theme.onPanelButton,
   }[kind];
+  const color = labelColor ? theme[labelColor] : kindColor;
 
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled, busy: !!loading }}
       disabled={disabled || loading}
-      hitSlop={kind === 'plain' ? 8 : undefined}
+      hitSlop={kind === 'plain' ? 12 : undefined}
       style={({ pressed }) => [
         kind === 'plain' ? styles.plainButton : styles.button,
-        { backgroundColor: background, borderColor, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
+        { backgroundColor: background, borderColor, opacity: pressableOpacity(!!disabled, pressed) },
         style,
       ]}
-      {...rest}>
-      {loading ? <ActivityIndicator color={color} /> : <RNText style={[styles.buttonLabel, { color }]}>{label}</RNText>}
+      {...pressableProps}>
+      {loading ? (
+        <ActivityIndicator color={color} />
+      ) : (
+        <View style={styles.buttonContent}>
+          {icon && <Icon name={icon} size={18} tintColor={color} />}
+          <RNText maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.buttonLabel, { color }]}>
+            {label}
+          </RNText>
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -109,46 +234,71 @@ export function Separator() {
   return <View style={[styles.separator, { backgroundColor: theme.border }]} />;
 }
 
-export function EmptyState({ title, body }: { title: string; body: string }) {
+export function EmptyState({ title, body, children }: { title: string; body?: string; children?: ReactNode }) {
   return (
     <View style={styles.empty}>
-      <Text variant="heading">{title}</Text>
-      <Text variant="secondary" style={styles.emptyBody}>
-        {body}
+      <Text variant="heading" accessibilityRole="header" style={styles.emptyText}>
+        {title}
       </Text>
+      {body && (
+        <Text variant="secondary" style={styles.emptyText}>
+          {body}
+        </Text>
+      )}
+      {children}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  input: {
+  field: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
     minHeight: 48,
-    borderRadius: Radius.md,
-    borderWidth: 1,
+    borderRadius: Radius.lg,
+    borderWidth: 2,
     paddingHorizontal: Spacing.md,
-    fontFamily: Fonts.regular,
-    fontSize: 16,
   },
+  input: { flex: 1, alignSelf: 'stretch', fontFamily: Fonts.regular, fontSize: 16, padding: 0 },
+  centeredInput: { textAlign: 'center' },
   screen: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     paddingHorizontal: Spacing.md,
     paddingTop: Spacing.sm,
     paddingBottom: Spacing.sm,
   },
+  headerText: { flex: 1 },
+  iconButton: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   button: {
-    minHeight: 56,
-    borderRadius: Radius.lg,
+    minHeight: 54,
+    borderRadius: Radius.xl,
     borderWidth: 1,
     paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   plainButton: { paddingVertical: Spacing.xs },
-  buttonLabel: { fontFamily: Fonts.semibold, fontSize: 16, lineHeight: 24 },
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  buttonLabel: {
+    fontFamily: Fonts.semibold,
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+    flexShrink: 1,
+  },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: Spacing.md },
-  empty: { padding: Spacing.xl, alignItems: 'center' },
-  emptyBody: { textAlign: 'center', marginTop: Spacing.xs },
+  empty: { padding: Spacing.xl, alignItems: 'center', gap: Spacing.sm },
+  emptyText: { textAlign: 'center' },
 });

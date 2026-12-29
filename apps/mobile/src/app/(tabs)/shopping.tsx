@@ -2,27 +2,31 @@ import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Share, StyleSheet, TextInput } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Share, StyleSheet, View } from 'react-native';
 
-import { ShoppingRow } from '@/components/shopping-row';
+import { BasketListFooter, BasketPanel, checkedItems } from '@/components/basket-panel';
+import { ShoppingTile } from '@/components/shopping-tile';
 import { SyncStatus } from '@/components/sync-status';
-import { Button, EmptyState, Screen, Separator, Text, useInputStyle } from '@/components/ui';
+import { EmptyState, IconButton, Input, Screen, Text } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { type ShoppingGridRow, shoppingRows } from '@/domain/shelves';
 import { parseQuickAdd, shareText } from '@/domain/shopping';
-import { useTheme } from '@/hooks/use-theme';
+import { useKeyboardOpen } from '@/hooks/use-keyboard-open';
+import { useGridColumns, useLargeText } from '@/hooks/use-large-text';
 import { useAppStore } from '@/state/store';
 
 export default function ShoppingScreen() {
-  const theme = useTheme();
-  const inputStyle = useInputStyle();
   const shopping = useAppStore((s) => s.shopping);
+  const pantry = useAppStore((s) => s.pantry);
   const toggle = useAppStore((s) => s.toggleListItem);
   const addToList = useAppStore((s) => s.addToList);
   const storeChecked = useAppStore((s) => s.storeChecked);
   const [draft, setDraft] = useState('');
   const [moving, setMoving] = useState(false);
+  const isKeyboardOpen = useKeyboardOpen();
+  const columns = useGridColumns();
+  const isLargeText = useLargeText();
 
   // Deep link: despensa://shopping?add=Milk&qty=2&unit=L
   const params = useLocalSearchParams<{ add?: string; qty?: string; unit?: string }>();
@@ -33,7 +37,8 @@ export default function ShoppingScreen() {
     router.setParams({ add: undefined, qty: undefined, unit: undefined });
   }, [params.add, params.qty, params.unit, addToList]);
 
-  const checkedCount = shopping.filter((item) => item.checked).length;
+  const rows = useMemo(() => shoppingRows(shopping, pantry, columns), [shopping, pantry, columns]);
+  const checked = useMemo(() => checkedItems(shopping), [shopping]);
 
   const onToggle = useCallback(
     (id: string) => {
@@ -60,59 +65,90 @@ export default function ShoppingScreen() {
     }
   };
 
+  const renderRow = ({ item: row }: { item: ShoppingGridRow }) => {
+    if (row.type === 'header') {
+      return (
+        <Text variant="heading" accessibilityRole="header" style={styles.groupTitle}>
+          {row.title}
+        </Text>
+      );
+    }
+    return (
+      <View style={styles.tiles}>
+        {row.tiles.map(({ item, category }) => (
+          <ShoppingTile key={item.id} item={item} category={category} onToggle={onToggle} />
+        ))}
+        {/* Keeps the tiles of a short row as wide as the others. */}
+        {Array.from({ length: columns - row.tiles.length }, (_, index) => (
+          <View key={index} style={styles.spacer} />
+        ))}
+      </View>
+    );
+  };
+
   return (
     <Screen
       title="Shopping list"
       right={
-        <Button
-          kind="plain"
-          label="Share"
-          disabled={shopping.length === checkedCount}
-          onPress={() => void Share.share({ message: shareText(shopping, Linking.createURL('/prices')) })}
+        <IconButton
+          icon={{ ios: 'square.and.arrow.up', android: 'share' }}
+          accessibilityLabel="Share"
+          disabled={shopping.length === checked.length}
+          onPress={() => void Share.share({ message: shareText(shopping, Linking.createURL('/shopping')) })}
         />
       }>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <SyncStatus />
-        <TextInput
+        {!isLargeText && <SyncStatus />}
+        <Input
+          icon={{ ios: 'plus', android: 'add' }}
           value={draft}
           onChangeText={setDraft}
           onSubmitEditing={submit}
           placeholder="Add item, e.g. Milk 2 L"
-          placeholderTextColor={theme.textSecondary}
           returnKeyType="done"
           submitBehavior="submit"
           accessibilityLabel="Add item to the shopping list"
           testID="quick-add"
-          style={[inputStyle, styles.input]}
+          style={styles.input}
         />
         <FlashList
-          data={shopping}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <ShoppingRow item={item} onToggle={onToggle} />}
-          ItemSeparatorComponent={Separator}
-          ListEmptyComponent={
-            <EmptyState title="Nothing to buy" body="Items appear here when staples run low at home." />
+          style={styles.flex}
+          data={rows}
+          keyExtractor={(row) => row.key}
+          getItemType={(row) => row.type}
+          renderItem={renderRow}
+          // With very large text the sync bar and the basket scroll with the list, to leave it room.
+          ListHeaderComponent={
+            isLargeText ? (
+              <View style={styles.listSyncStatus}>
+                <SyncStatus />
+              </View>
+            ) : null
           }
+          ListFooterComponent={
+            isLargeText ? <BasketListFooter items={shopping} pantry={pantry} onToggle={onToggle} /> : null
+          }
+          ListEmptyComponent={
+            shopping.length === 0 ? (
+              <EmptyState title="Nothing to buy" body="Items appear here when staples run low at home." />
+            ) : (
+              <EmptyState title="Everything is in the basket" />
+            )
+          }
+          contentContainerStyle={styles.content}
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           // Items reorder when checked or added; anchoring the old first row would scroll the others out of view.
           maintainVisibleContentPosition={{ disabled: true }}
         />
-        {checkedCount > 0 && (
-          // On iOS 26 the tab bar floats over the screen; the bottom inset keeps the button above it.
-          <SafeAreaView
-            edges={['bottom']}
-            style={[styles.footer, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
-            <Button
-              label={`Move ${checkedCount} to pantry`}
-              loading={moving}
-              onPress={() => void moveToPantry()}
-              testID="move-to-pantry"
-            />
-            <Text variant="caption" style={styles.footerHint}>
-              Updates the quantities at home.
-            </Text>
-          </SafeAreaView>
-        )}
+        <BasketPanel
+          items={shopping}
+          pantry={pantry}
+          isKeyboardOpen={isKeyboardOpen}
+          moving={moving}
+          onToggle={onToggle}
+          onMove={() => void moveToPantry()}
+        />
       </KeyboardAvoidingView>
     </Screen>
   );
@@ -124,6 +160,11 @@ const styles = StyleSheet.create({
     marginHorizontal: Spacing.md,
     marginBottom: Spacing.sm,
   },
-  footer: { padding: Spacing.md, borderTopWidth: StyleSheet.hairlineWidth },
-  footerHint: { textAlign: 'center', marginTop: Spacing.xs },
+  content: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.xl },
+  // The sync bar has its own side margins; the list's padding would double them.
+  listSyncStatus: { marginHorizontal: -Spacing.md },
+  groupTitle: { paddingTop: Spacing.sm, paddingBottom: Spacing.sm },
+  tiles: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.sm },
+  // Same side padding as a tile, or a tile in a short row comes out wider.
+  spacer: { flex: 1, paddingHorizontal: Spacing.xs },
 });

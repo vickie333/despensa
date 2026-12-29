@@ -24,7 +24,8 @@ appId: com.vickie333.despensa
 - extendedWaitUntil:
     visible: "Pantry"
     timeout: 15000
-- tapOn: "Add"
+- tapOn:
+    id: "add-item"
 - tapOn:
     id: "item-name"
 - inputText: "Avocado"
@@ -50,5 +51,5 @@ appId: com.vickie333.despensa
 - launchApp:
     clearState: false
 - extendedWaitUntil:
-    visible: "Your pantry is empty"
+    visible: "Your shelves are empty"
     timeout: 15000

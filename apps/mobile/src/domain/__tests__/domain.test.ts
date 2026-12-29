@@ -6,7 +6,7 @@ import { daysUntil, expiryLabel, expiryStatus, sortByExpiry } from '@/domain/exp
 import { clampName } from '@/domain/clamp';
 import { autoItemId, normalizeName } from '@/domain/names';
 import { compareStores, formatBRL } from '@/domain/prices';
-import { suggestRecipes } from '@/domain/recipes';
+import { ingredientListAmount, suggestRecipes } from '@/domain/recipes';
 import { capQuantity, neededFromPantry, parseQuickAdd, reconcileShoppingList } from '@/domain/shopping';
 import type { PantryItem, ShoppingItem } from '@/domain/types';
 
@@ -227,5 +227,13 @@ describe('quick add', () => {
     expect(parseQuickAdd('Rice 200000 kg')).toBeNull();
     expect(parseQuickAdd('Rice 100000 kg')).toEqual({ name: 'Rice', quantity: 100_000, unit: 'kg' });
     expect(parseQuickAdd(`${'a'.repeat(100)} 2 kg`)?.name).toHaveLength(80);
+  });
+});
+
+describe('adding a missing ingredient', () => {
+  it("adds a missing ingredient in the pantry's unit", () => {
+    const rice = item({ name: 'Rice', quantity: 0, unit: 'kg' });
+    expect(ingredientListAmount('rice', [rice])).toEqual({ quantity: 1, unit: 'kg' });
+    expect(ingredientListAmount('rice', [])).toEqual({ quantity: 1, unit: 'un' });
   });
 });

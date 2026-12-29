@@ -1,95 +1,147 @@
-import { FlashList } from '@shopify/flash-list';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { useCallback, useMemo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useMemo } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AccountInvite } from '@/components/account-invite';
-import { PantryRow } from '@/components/pantry-row';
+import { RecipeBanner } from '@/components/recipe-banner';
+import { Plank, ShelfRow, type ShelfRowProps } from '@/components/shelf';
 import { SyncStatus } from '@/components/sync-status';
-import { Button, EmptyState, Screen, Separator, Text } from '@/components/ui';
+import { Button, EmptyState, IconButton, Screen, Text } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { buildRows } from '@/domain/pantry-sections';
-import { useTheme } from '@/hooks/use-theme';
+import { RECIPES } from '@/data/seed';
+import { itemCountLabel } from '@/domain/quantity';
+import { suggestRecipes } from '@/domain/recipes';
+import { buildShelves, SHELF_TITLES, shelfItems, type ShelfId, STORAGE_SHELVES } from '@/domain/shelves';
+import { useItemActions } from '@/hooks/use-item-actions';
 import { useToday } from '@/hooks/use-today';
 import { useAppStore } from '@/state/store';
 
+/** "Use soon" stands taller than the other shelves. */
+const SOON_SIZE = { art: 88, height: 108 };
+const STORAGE_SIZE = { art: 76, height: 84 };
+/** Above this many, "Use soon" no longer fits and gets its "See all". */
+const SOON_FITTING_ITEMS = 4;
+
 export default function PantryScreen() {
   const pantry = useAppStore((s) => s.pantry);
-  const consume = useAppStore((s) => s.consume);
-  const removePantry = useAppStore((s) => s.removePantry);
   const today = useToday();
-  const theme = useTheme();
+  const itemActions = useItemActions();
 
-  const rows = useMemo(() => buildRows(pantry, today), [pantry, today]);
-
-  // Stable callbacks so memoized rows don't re-render on every store change.
-  const open = useCallback((id: string) => router.push(`/item/${id}`), []);
-  const useOne = useCallback(
-    (id: string) => {
-      void Haptics.selectionAsync();
-      void consume(id);
-    },
-    [consume],
-  );
-  const remove = useCallback(
-    (id: string) => {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      void removePantry(id);
-    },
-    [removePantry],
+  const shelves = useMemo(() => buildShelves(pantry, today), [pantry, today]);
+  const rescue = useMemo(
+    () => suggestRecipes(pantry, RECIPES, today).find((suggestion) => suggestion.rescues.length > 0),
+    [pantry, today],
   );
 
   return (
     <Screen
       title="Pantry"
       right={
-        <View style={styles.actions}>
-          <Button kind="plain" label="Add" onPress={() => router.push('/add')} />
-          <Pressable
-            accessibilityRole="button"
+        <>
+          <IconButton
+            icon={{ ios: 'person', android: 'person' }}
             accessibilityLabel="Account"
             testID="account-button"
             onPress={() => router.push('/account')}
-            style={styles.accountButton}>
-            <SymbolView name={{ ios: 'person.crop.circle', android: 'account_circle' }} size={26} tintColor={theme.accentText} />
-          </Pressable>
-        </View>
+          />
+          <IconButton
+            icon={{ ios: 'plus', android: 'add' }}
+            accessibilityLabel="Add item"
+            testID="add-item"
+            onPress={() => router.push('/add')}
+          />
+        </>
       }>
-      <SyncStatus />
-      <AccountInvite />
-      <FlashList
-        data={rows}
-        keyExtractor={(row) => (row.type === 'header' ? `h-${row.title}` : row.item.id)}
-        getItemType={(row) => row.type}
-        renderItem={({ item: row, index }) =>
-          row.type === 'header' ? (
-            <View style={styles.header}>
-              <Text variant="caption" style={styles.headerText}>
-                {row.title.toUpperCase()}
-              </Text>
-            </View>
-          ) : (
-            <View>
-              <PantryRow item={row.item} today={today} onPress={open} onUseOne={useOne} onDelete={remove} />
-              {rows[index + 1]?.type === 'item' && <Separator />}
-            </View>
-          )
-        }
-        ListEmptyComponent={
-          <EmptyState title="Your pantry is empty" body="Add what you have at home to build your shopping list." />
-        }
-        contentContainerStyle={styles.content}
-      />
+      {/* The inset lets the last shelf scroll clear of the tab bar, which floats on iOS 26. */}
+      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+        <SyncStatus />
+        {pantry.length === 0 && <EmptyShelves />}
+        {shelves.soon.length > 0 && (
+          <ShelfGroup
+            shelf="soon"
+            total={shelves.soon.length}
+            items={shelves.soon}
+            strong
+            size={SOON_SIZE}
+            caption="expiry"
+            today={today}
+            {...itemActions}
+          />
+        )}
+        {rescue && <RecipeBanner suggestion={rescue} />}
+        {STORAGE_SHELVES.map(
+          (shelf) =>
+            shelves[shelf].length > 0 && (
+              <ShelfGroup
+                key={shelf}
+                shelf={shelf}
+                total={shelfItems(pantry, today, shelf).length}
+                items={shelves[shelf]}
+                size={STORAGE_SIZE}
+                caption="amount"
+                today={today}
+                {...itemActions}
+              />
+            ),
+        )}
+        <AccountInvite />
+      </ScrollView>
     </Screen>
   );
 }
 
+/** A shelf with its title. Its full screen also has what stands under "Use soon". */
+function ShelfGroup({ shelf, total, ...row }: ShelfRowProps & { shelf: ShelfId; total: number }) {
+  const hasSeeAll = shelf !== 'soon' || total > SOON_FITTING_ITEMS;
+  return (
+    <View style={styles.group}>
+      <View style={styles.groupHeader}>
+        <Text variant="heading" accessibilityRole="header" style={styles.groupTitle}>
+          {SHELF_TITLES[shelf]}
+        </Text>
+        {hasSeeAll ? (
+          <Button kind="plain" label={`See all ${total}`} onPress={() => router.push(`/shelf/${shelf}`)} />
+        ) : (
+          <Text variant="caption">{itemCountLabel(total)}</Text>
+        )}
+      </View>
+      <ShelfRow {...row} />
+    </View>
+  );
+}
+
+function EmptyShelves() {
+  return (
+    <View>
+      <Plank style={styles.upperPlank} />
+      <Plank style={styles.lowerPlank} />
+      <EmptyState
+        title="Your shelves are empty"
+        body="Add what you have at home and you'll see first what expires first.">
+        <Button
+          icon={{ ios: 'plus', android: 'add' }}
+          label="Add item"
+          onPress={() => router.push('/add')}
+          style={styles.emptyButton}
+        />
+      </EmptyState>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  accountButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  content: { paddingBottom: Spacing.xl },
-  header: { paddingHorizontal: Spacing.md, paddingTop: Spacing.lg, paddingBottom: Spacing.xs },
-  headerText: { letterSpacing: 0.5 },
+  content: { paddingBottom: Spacing.xl, gap: 14 },
+  group: { gap: Spacing.sm },
+  groupHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+  },
+  groupTitle: { flexShrink: 1 },
+  upperPlank: { marginTop: 110 },
+  lowerPlank: { marginTop: 100 },
+  emptyButton: { alignSelf: 'stretch', marginTop: Spacing.md },
 });
