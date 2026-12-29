@@ -94,6 +94,26 @@ describe('moving the checked items to the pantry', () => {
   });
 });
 
+describe('restocking from the basket', () => {
+  const datedMilk = (quantity: number): PantryItem => ({ ...pantryItem('milk', quantity), expiresOn: '2026-12-20' });
+
+  it('clears the old date when restocking a product with none left', async () => {
+    const { storeChecked } = await openApp([datedMilk(0)], [listItem('milk', true)]);
+
+    await storeChecked();
+
+    expect(useAppStore.getState().pantry).toEqual([expect.objectContaining({ quantity: 1, expiresOn: null })]);
+  });
+
+  it('keeps the date when there is stock left', async () => {
+    const { storeChecked } = await openApp([datedMilk(1)], [listItem('milk', true)]);
+
+    await storeChecked();
+
+    expect(useAppStore.getState().pantry).toEqual([expect.objectContaining({ quantity: 2, expiresOn: '2026-12-20' })]);
+  });
+});
+
 describe('a second change before the first is saved', () => {
   it('uses two on a double tap', async () => {
     const { consume } = await openApp([pantryItem('milk', 5)], []);
@@ -119,12 +139,58 @@ describe('a second change before the first is saved', () => {
     expect(useAppStore.getState().pantry).toEqual([]);
   });
 
+  it('adds up fast taps on a stepper', async () => {
+    const { adjustPantry } = await openApp([pantryItem('milk', 1)], []);
+
+    await Promise.all([
+      adjustPantry('milk', 'quantity', 1),
+      adjustPantry('milk', 'quantity', 1),
+      adjustPantry('milk', 'quantity', 1),
+    ]);
+
+    expect(useAppStore.getState().pantry).toEqual([expect.objectContaining({ quantity: 4 })]);
+  });
+
+  it('keeps stepper values between 0 and the limit', async () => {
+    const { adjustPantry } = await openApp([pantryItem('salt', 0.3), pantryItem('rice', 100000)], []);
+    mockSavePantryItem.mockClear();
+
+    await adjustPantry('salt', 'quantity', -0.5);
+    await adjustPantry('rice', 'quantity', 1);
+
+    const quantities = Object.fromEntries(useAppStore.getState().pantry.map(({ id, quantity }) => [id, quantity]));
+    expect(quantities).toEqual({ salt: 0, rice: 100000 });
+    // Already at the limit: nothing to save.
+    expect(mockSavePantryItem).toHaveBeenCalledTimes(1);
+  });
+
   it('adds up two additions of the same product', async () => {
     const { addToList } = await openApp([], []);
 
     await Promise.all([addToList('Rice', 2, 'kg'), addToList('rice', 2, 'kg')]);
 
     expect(useAppStore.getState().shopping).toEqual([expect.objectContaining({ name: 'Rice', quantity: 4 })]);
+  });
+
+  it('adds a listed product only once', async () => {
+    const inBasket = listItem('milk', true);
+    const automatic: ShoppingItem = { ...listItem('eggs', false), source: 'auto' };
+    // The minimum keeps the automatic entry on the list.
+    const { addToListOnce } = await openApp([{ ...pantryItem('eggs', 0), minQuantity: 1 }], [inBasket, automatic]);
+
+    const results = await Promise.all([
+      addToListOnce('Rice', 1, 'kg'),
+      addToListOnce('rice', 1, 'un'),
+      addToListOnce('Milk', 1, 'un'),
+      addToListOnce('Eggs', 1, 'un'),
+    ]);
+
+    expect(results).toEqual([true, false, false, false]);
+    const { shopping } = useAppStore.getState();
+    expect(shopping).toHaveLength(3);
+    expect(shopping).toContainEqual(inBasket);
+    expect(shopping).toContainEqual(expect.objectContaining({ id: 'eggs', quantity: 1, source: 'auto' }));
+    expect(shopping).toContainEqual(expect.objectContaining({ name: 'Rice', quantity: 1, unit: 'kg' }));
   });
 
   it('checks and unchecks on two taps', async () => {

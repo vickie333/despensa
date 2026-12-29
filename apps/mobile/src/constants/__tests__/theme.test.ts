@@ -20,7 +20,8 @@ function contrast(first: string, second: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-type Token = keyof typeof Colors.light;
+// The shelf shadow is translucent and never sits behind text.
+type Token = Exclude<keyof typeof Colors.light, 'shelfShadow'>;
 
 // Pairs mirror where each text color is rendered (rows paint accentSoft when pressed).
 const TEXT_PAIRS: [Token, Token][] = [
@@ -41,6 +42,14 @@ const TEXT_PAIRS: [Token, Token][] = [
   ['warning', 'background'],
   ['warning', 'surface'],
   ['warning', 'accentSoft'],
+  ['text', 'ground'],
+  ['textSecondary', 'ground'],
+  ['onGround', 'ground'],
+  ['text', 'field'],
+  ['textSecondary', 'field'],
+  ['onPanel', 'panel'],
+  ['onPanelSecondary', 'panel'],
+  ['onPanelButton', 'panelButton'],
 ];
 
 const MIN_CONTROL_CONTRAST = 3;

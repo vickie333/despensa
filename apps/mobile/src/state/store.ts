@@ -77,7 +77,11 @@ interface AppState {
   savePantry(item: PantryItem): Promise<void>;
   consume(id: string, amount?: number): Promise<void>;
   removePantry(id: string): Promise<void>;
+  /** One step of a stepper, worked out from the stored value so fast taps add up. */
+  adjustPantry(id: string, field: 'quantity' | 'minQuantity', delta: number): Promise<void>;
   addToList(name: string, quantity: number, unit: Unit): Promise<void>;
+  /** Adds nothing and resolves to false when the product is already on the list or in the basket. */
+  addToListOnce(name: string, quantity: number, unit: Unit): Promise<boolean>;
   toggleListItem(id: string): Promise<void>;
   /** Moves checked items into the pantry and removes them from the list. */
   storeChecked(): Promise<number>;
@@ -117,6 +121,19 @@ let hasSavedLogin = false;
 /** Firebase failed to start, so there is nothing to sign in to. */
 const ACCOUNT_UNAVAILABLE: AccountResult = { ok: false, reason: 'failed' };
 
+const cleanListName = (name: string) => name.trim().slice(0, NAME_MAX);
+
+/** A product that had run out is bought new, so its old expiry date no longer applies. */
+function restock(item: PantryItem, boughtQuantity: number, now: number): PantryItem {
+  const hadNoneLeft = item.quantity <= 0;
+  return {
+    ...item,
+    quantity: capQuantity(item.quantity + boughtQuantity),
+    expiresOn: hadNoneLeft ? null : item.expiresOn,
+    updatedAt: now,
+  };
+}
+
 const isOnline = async () => (await NetInfo.fetch()).isConnected === true;
 
 const toAccountView = (snapshot: AccountSnapshot, busy: boolean): AccountView => ({
@@ -154,6 +171,37 @@ export const useAppStore = create<AppState>((set, get) => {
   const saveAndShow = async (item: PantryItem) => {
     await savePantryItem(requireDb(), { ...item, updatedAt: Date.now() });
     await afterWrite();
+  };
+
+  /** Adds to the entry with the same name and unit, or creates one. Call it inside `queueEdit`. */
+  const writeListAddition = async (name: string, quantity: number, unit: Unit) => {
+    const db = requireDb();
+    const previous = get().shopping;
+    const cleanName = cleanListName(name);
+    const key = normalizeName(cleanName);
+    const existing = previous.find((item) => normalizeName(item.name) === key && item.unit === unit);
+    const now = Date.now();
+    const next = existing
+      ? previous.map((item) =>
+          item.id === existing.id
+            ? { ...item, quantity: capQuantity(item.quantity + quantity), source: 'manual' as const, updatedAt: now }
+            : item,
+        )
+      : [
+          ...previous,
+          {
+            id: Crypto.randomUUID(),
+            name: cleanName,
+            quantity: capQuantity(quantity),
+            unit,
+            checked: false,
+            source: 'manual' as const,
+            updatedAt: now,
+          },
+        ];
+    await replaceShopping(db, previous, next);
+    set({ shopping: await listShopping(db) });
+    void get().syncNow();
   };
 
   /** Shows what an account change left in SQLite. */
@@ -310,40 +358,25 @@ export const useAppStore = create<AppState>((set, get) => {
         await afterWrite();
       }),
 
-    addToList: (name, quantity, unit) =>
+    adjustPantry: (id, field, delta) =>
       queueEdit(async () => {
-        const db = requireDb();
-        const previous = get().shopping;
-        const cleanName = name.trim().slice(0, NAME_MAX);
-        const key = normalizeName(cleanName);
-        const existing = previous.find((item) => normalizeName(item.name) === key && item.unit === unit);
-        const now = Date.now();
-        const next = existing
-          ? previous.map((item) =>
-              item.id === existing.id
-                ? {
-                    ...item,
-                    quantity: capQuantity(item.quantity + quantity),
-                    source: 'manual' as const,
-                    updatedAt: now,
-                  }
-                : item,
-            )
-          : [
-              ...previous,
-              {
-                id: Crypto.randomUUID(),
-                name: cleanName,
-                quantity: capQuantity(quantity),
-                unit,
-                checked: false,
-                source: 'manual' as const,
-                updatedAt: now,
-              },
-            ];
-        await replaceShopping(db, previous, next);
-        set({ shopping: await listShopping(db) });
-        void get().syncNow();
+        const item = get().pantry.find((p) => p.id === id);
+        if (!item) return;
+        const rounded = Math.round((item[field] + delta) * 100) / 100;
+        const value = capQuantity(Math.max(0, rounded));
+        if (value === item[field]) return;
+        await saveAndShow({ ...item, [field]: value });
+      }),
+
+    addToList: (name, quantity, unit) => queueEdit(() => writeListAddition(name, quantity, unit)),
+
+    addToListOnce: (name, quantity, unit) =>
+      queueEdit(async () => {
+        const key = normalizeName(cleanListName(name));
+        const isListed = get().shopping.some((item) => normalizeName(item.name) === key);
+        if (isListed) return false;
+        await writeListAddition(name, quantity, unit);
+        return true;
       }),
 
     toggleListItem: (id) =>
@@ -369,7 +402,7 @@ export const useAppStore = create<AppState>((set, get) => {
             (p) => normalizeName(p.name) === normalizeName(bought.name) && p.unit === bought.unit,
           );
           const item: PantryItem = match
-            ? { ...match, quantity: capQuantity(match.quantity + bought.quantity), updatedAt: now }
+            ? restock(match, bought.quantity, now)
             : {
                 id: Crypto.randomUUID(),
                 name: bought.name,

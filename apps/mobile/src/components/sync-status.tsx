@@ -5,7 +5,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { type SyncState, useAppStore } from '@/state/store';
 
-import { Text } from './ui';
+import { Text, TOUCH_TARGET } from './ui';
 
 export interface SyncMessageInput extends SyncState {
   online: boolean;
@@ -32,7 +32,7 @@ export function SyncStatusView(props: SyncMessageInput & { onPress: () => void }
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={message}
-      style={[styles.bar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      style={[styles.bar, { backgroundColor: theme.surface }]}>
       <View style={[styles.dot, { backgroundColor: isError ? theme.danger : theme.warning }]} />
       <Text variant="caption" style={styles.text}>
         {message}
@@ -57,8 +57,8 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.sm,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    borderRadius: Radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: TOUCH_TARGET,
+    borderRadius: Radius.card,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
   text: { flex: 1 },

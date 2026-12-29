@@ -1,13 +1,17 @@
 import { NAME_MAX, QTY_MAX, UNITS } from '@despensa/shared';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Radius, Spacing } from '@/constants/theme';
 import { toIsoDate } from '@/domain/expiry';
+import { parseQuantity, stepFor, stepText } from '@/domain/quantity';
 import type { Category, PantryItem, Unit } from '@/domain/types';
 import { useTheme } from '@/hooks/use-theme';
 
-import { Button, Text, useInputStyle } from './ui';
+import { ProductArt } from './product-art';
+import { Stepper } from './stepper';
+import { Button, Input, Text, TOUCH_TARGET } from './ui';
 
 const CATEGORIES: [Category, string][] = [
   ['produce', 'Produce'],
@@ -18,6 +22,8 @@ const CATEGORIES: [Category, string][] = [
   ['pantry', 'Pantry'],
   ['other', 'Other'],
 ];
+/** Width of a quantity input at the normal text size. */
+const NUMBER_WIDTH = 100;
 const QUANTITY_RANGE_ERROR = `Enter a number from 0 to ${QTY_MAX}.`;
 const EXPIRY_SHORTCUTS: [string, number | null][] = [
   ['3 days', 3],
@@ -50,8 +56,8 @@ function isQuantityInRange(value: number): boolean {
 
 export function validateItem(fields: { name: string; quantity: string; minQuantity: string; expiresOn: string }) {
   const errors: FormErrors = {};
-  const quantity = Number(fields.quantity.replace(',', '.'));
-  const minQuantity = fields.minQuantity.trim() === '' ? 0 : Number(fields.minQuantity.replace(',', '.'));
+  const quantity = parseQuantity(fields.quantity);
+  const minQuantity = fields.minQuantity.trim() === '' ? 0 : parseQuantity(fields.minQuantity);
   if (!fields.name.trim()) errors.name = 'Enter a name.';
   if (!isQuantityInRange(quantity)) errors.quantity = QUANTITY_RANGE_ERROR;
   if (!isQuantityInRange(minQuantity)) errors.minQuantity = QUANTITY_RANGE_ERROR;
@@ -66,11 +72,10 @@ interface Props {
   initial?: PantryItem;
   submitLabel: string;
   onSubmit: (draft: ItemDraft) => Promise<void>;
-  onDelete?: () => void;
 }
 
-export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
-  const theme = useTheme();
+export function ItemForm({ initial, submitLabel, onSubmit }: Props) {
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState(initial?.name ?? '');
   const [quantity, setQuantity] = useState(String(initial?.quantity ?? 1));
   const [minQuantity, setMinQuantity] = useState(String(initial?.minQuantity ?? 0));
@@ -79,8 +84,6 @@ export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
   const [expiresOn, setExpiresOn] = useState(initial?.expiresOn ?? '');
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
-
-  const inputStyle = useInputStyle();
 
   const submit = async () => {
     const result = validateItem({ name, quantity, minQuantity, expiresOn });
@@ -109,57 +112,52 @@ export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Spacing.md }]}
+      keyboardShouldPersistTaps="handled">
       <Field label="Name" error={errors.name}>
-        <TextInput
-          value={name}
-          onChangeText={setName}
-          maxLength={NAME_MAX}
-          style={inputStyle}
-          testID="item-name"
-          accessibilityLabel="Name"
-        />
+        <View style={styles.nameRow}>
+          <ProductArt name={name} category={category} size={56} />
+          <Input
+            value={name}
+            onChangeText={setName}
+            maxLength={NAME_MAX}
+            hasError={!!errors.name}
+            style={styles.flex}
+            testID="item-name"
+            accessibilityLabel="Name"
+          />
+        </View>
       </Field>
 
-      <View style={styles.row}>
-        <Field label="Quantity" error={errors.quantity} style={styles.flex}>
-          <TextInput
-            value={quantity}
-            onChangeText={setQuantity}
-            keyboardType="decimal-pad"
-            style={inputStyle}
-            testID="item-quantity"
-            accessibilityLabel="Quantity"
-          />
-        </Field>
-        <Field label="Keep at least" error={errors.minQuantity} style={styles.flex}>
-          <TextInput
-            value={minQuantity}
-            onChangeText={setMinQuantity}
-            keyboardType="decimal-pad"
-            style={inputStyle}
-            accessibilityLabel="Minimum quantity to keep at home"
-          />
-        </Field>
-      </View>
+      <Field label="Quantity" error={errors.quantity}>
+        <QuantityInput
+          what="quantity"
+          value={quantity}
+          onChange={setQuantity}
+          step={stepFor(unit)}
+          hasError={!!errors.quantity}
+          testID="item-quantity"
+          accessibilityLabel="Quantity"
+        />
+      </Field>
 
       <Field label="Unit">
         <Choices options={UNITS.map((u) => [u, u])} value={unit} onChange={setUnit} />
       </Field>
 
       <Field label="Expires on" error={errors.expiresOn}>
-        <TextInput
-          value={expiresOn}
-          onChangeText={setExpiresOn}
-          placeholder="YYYY-MM-DD"
-          placeholderTextColor={theme.textSecondary}
-          style={inputStyle}
-          accessibilityLabel="Expiry date, format year month day"
-        />
         <Choices
           options={EXPIRY_SHORTCUTS.map(([label]) => [label, label])}
           value={null}
           onChange={(label) => setExpiryIn(EXPIRY_SHORTCUTS.find(([l]) => l === label)![1])}
+        />
+        <Input
+          value={expiresOn}
+          onChangeText={setExpiresOn}
+          placeholder="YYYY-MM-DD"
+          hasError={!!errors.expiresOn}
+          accessibilityLabel="Expiry date, format year month day"
         />
       </Field>
 
@@ -167,9 +165,61 @@ export function ItemForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
         <Choices options={CATEGORIES} value={category} onChange={setCategory} />
       </Field>
 
-      <Button label={submitLabel} loading={saving} onPress={() => void submit()} testID="item-save" />
-      {onDelete && <Button kind="danger" label="Delete" onPress={onDelete} />}
+      <Field label="Keep at least" error={errors.minQuantity}>
+        <QuantityInput
+          what="minimum"
+          value={minQuantity}
+          onChange={setMinQuantity}
+          step={stepFor(unit)}
+          hasError={!!errors.minQuantity}
+          accessibilityLabel="Minimum quantity to keep at home"
+        />
+      </Field>
+
+      <Button label={submitLabel} loading={saving} onPress={() => void submit()} testID="item-save" style={styles.save} />
     </ScrollView>
+  );
+}
+
+/** A number that can be typed or stepped. */
+function QuantityInput({
+  what,
+  value,
+  onChange,
+  step,
+  hasError,
+  testID,
+  accessibilityLabel,
+}: {
+  what: string;
+  value: string;
+  onChange: (value: string) => void;
+  step: number;
+  hasError: boolean;
+  testID?: string;
+  accessibilityLabel: string;
+}) {
+  const { fontScale } = useWindowDimensions();
+  const width = NUMBER_WIDTH * Math.max(1, fontScale);
+  return (
+    <Stepper
+      what={what}
+      value={value}
+      isAtZero={parseQuantity(value) <= 0}
+      onDecrease={() => onChange(stepText(value, -step))}
+      onIncrease={() => onChange(stepText(value, step))}>
+      <Input
+        value={value}
+        onChangeText={onChange}
+        keyboardType="decimal-pad"
+        selectTextOnFocus
+        centered
+        hasError={hasError}
+        style={[styles.number, { width }]}
+        testID={testID}
+        accessibilityLabel={accessibilityLabel}
+      />
+    </Stepper>
   );
 }
 
@@ -217,17 +267,8 @@ function Choices<T extends string>({
             onPress={() => onChange(key)}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
-            hitSlop={{ top: 4, bottom: 4 }}
-            style={[
-              styles.choice,
-              {
-                backgroundColor: selected ? theme.accentSoft : theme.surface,
-                borderColor: selected ? theme.brand : theme.controlBorder,
-              },
-            ]}>
-            <Text
-              variant="secondary"
-              style={{ color: selected ? theme.accentText : theme.text }}>
+            style={[styles.choice, { backgroundColor: selected ? theme.accent : theme.field }]}>
+            <Text variant="secondary" color={selected ? 'onAccent' : 'text'}>
               {label}
             </Text>
           </Pressable>
@@ -238,16 +279,20 @@ function Choices<T extends string>({
 }
 
 const styles = StyleSheet.create({
-  content: { padding: Spacing.md, gap: Spacing.md, paddingBottom: Spacing.xl },
-  row: { flexDirection: 'row', gap: Spacing.md },
+  content: { flexGrow: 1, padding: Spacing.md, gap: Spacing.md },
   flex: { flex: 1 },
   field: { gap: Spacing.xs },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  // Shrinks before it pushes the + button off the screen.
+  number: { flexShrink: 1 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   choice: {
-    minHeight: 40,
+    minHeight: TOUCH_TARGET,
+    minWidth: TOUCH_TARGET,
     paddingHorizontal: Spacing.md,
     justifyContent: 'center',
-    borderRadius: Radius.md,
-    borderWidth: 1,
+    alignItems: 'center',
+    borderRadius: Radius.lg,
   },
+  save: { marginTop: 'auto' },
 });

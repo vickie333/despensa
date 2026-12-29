@@ -37,8 +37,8 @@ appId: com.vickie333.despensa
 - extendedWaitUntil:
     visible: "Pantry"
     timeout: 15000
-# Rows are matched by testID: iOS merges a row's texts into one label.
+# Products are matched by testID: iOS merges their texts into one label.
 - scrollUntilVisible:
     element:
-      id: "pantry-row-Butter"
+      id: "pantry-item-Butter"
     direction: DOWN

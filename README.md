@@ -2,20 +2,19 @@
 
 A zero-waste pantry app for iOS and Android, built with React Native and Expo.
 
-It keeps track of what you have at home and builds the shopping list from it: it asks only for the staples that are running low. It also compares the list across nearby supermarkets, suggests recipes that use food before it expires, and points out surplus that could go to a food bank.
+It keeps track of what you have at home, shows first what expires first, and builds the shopping list from it: it asks only for the staples that are running low. It also suggests recipes that use food before it expires.
 
 The app works offline first. Every change is saved locally, then synced in the background with retries. The data is stored in Firebase (Firestore) under an anonymous account created on each install. Signing in with Google links that account, so the same pantry opens on another phone and survives losing this one.
 
 ## Features
 
-- **Pantry.** Items are grouped by expiry: expired, use soon, fresh, and no date. Swipe right to use one, or swipe left to delete.
-- **Shopping list.** Staples below their minimum are added automatically. You can quick-add in plain text, for example `Milk 2 L` or `2kg rice`. Checked items move into the pantry in one tap, and the list can be shared.
-- **Compare prices.** The list is priced at each store within 10 km. Stores that sell everything on the list come first, then the cheapest.
-- **Use it up.** Recipes are ranked by how much of the pantry they use, with extra weight for food that would otherwise expire. Surplus is matched with donation points that accept it.
+- **Pantry.** Products stand on shelves as illustrations: what to use soon first (expired items at the start), then fresh and dairy, then grains and others. Tap a product to open it, use one or change its quantities; hold it for a quick menu.
+- **Shopping list.** Staples below their minimum are added automatically. You can quick-add in plain text, for example `Milk 2 L` or `2kg rice`. Tiles you check go to the basket, the basket moves into the pantry in one tap, and the list can be shared.
+- **Recipes.** Recipes are ranked by how much of the pantry they use, with extra weight for food that would otherwise expire. A missing ingredient can be added to the list.
 - **Account.** Optional Google sign-in. A second phone's pantry is combined with the account's. Sign out, or delete the account and its data.
 - **Deep links.** `despensa://item/<id>` opens an item. `despensa://shopping?add=Oranges&qty=6&unit=un` adds an item to the list.
 
-Stores, prices and donation points are invented demo data (`apps/mobile/src/data/seed.ts`), because there is no public price API for supermarkets in Curitiba. The pantry and the shopping list are the user's own data: a new install starts with an empty pantry.
+The recipes are built into the app (`apps/mobile/src/data/seed.ts`). The pantry and the shopping list are the user's own data: a new install starts with an empty pantry.
 
 ## Repository layout
 
@@ -97,10 +96,9 @@ A local Expo module written in Kotlin and Swift. It exposes Android battery save
 
 ### Performance
 
-- Lists use FlashList, with separate item types for section headers and rows.
-- Rows are memoized and receive stable callbacks.
-- The checkbox animation runs on the UI thread with Reanimated.
-- Swipe actions need a tap after the swipe, so a fast scroll can never delete an item.
+- Grids use FlashList, with separate item types for group headers and rows of tiles.
+- Products and tiles are memoized and receive stable callbacks.
+- Deleting always takes a tap on a Delete button, so scrolling can never delete an item.
 
 ## Run it
 
@@ -155,8 +153,8 @@ npm run e2e            # Maestro, with the app installed on a simulator or emula
 - `apps/mobile/src/data/__tests__`: the account's SQL against a real in-memory database. It uses Node's built-in `node:sqlite`, so it needs Node 22.13 or newer.
 - `apps/firebase/tests`: the security rules, with `@firebase/rules-unit-testing` (ownership, schema, last-write-wins, server time, tombstones).
 - `apps/mobile/src/domain/__tests__`: expiry, shopping list reconciliation, price comparison, recipes, donations and the quick-add parser.
-- `apps/mobile/src/components/__tests__`: rows, sync status messages, account screens, accessibility roles and form validation.
-- `apps/mobile/.maestro/`: end-to-end flows to add an item, move items from the list to the pantry, open a deep link, swipe to use an item, and sign in and out (`account.yaml`, emulator builds only).
+- `apps/mobile/src/components/__tests__`: shelf products and tiles, sync status messages, account screens, accessibility roles and form validation.
+- `apps/mobile/.maestro/`: end-to-end flows to add an item, move items from the list to the pantry, open a deep link, use one of an item, and sign in and out (`account.yaml`, emulator builds only).
 
 ## Trade-offs and next steps
 

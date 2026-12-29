@@ -1,12 +1,13 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { LoadError } from '@/components/load-error';
-import { Fonts } from '@/constants/theme';
+import { Button, HEADER_MAX_SCALE } from '@/components/ui';
+import { Fonts, Spacing } from '@/constants/theme';
 import { DATABASE_NAME, migrate } from '@/data/database';
 import { useSyncLoop } from '@/hooks/use-sync-loop';
 import { useTheme } from '@/hooks/use-theme';
@@ -68,6 +69,17 @@ function Bootstrap({ children }: { children: ReactNode }) {
   return failed ? <LoadError onRetry={load} /> : null;
 }
 
+/** Closes a form without saving. */
+const cancelButton = () => (
+  <Button
+    kind="plain"
+    label="Cancel"
+    maxFontSizeMultiplier={HEADER_MAX_SCALE}
+    onPress={() => router.back()}
+    style={styles.cancel}
+  />
+);
+
 function AppStack() {
   const theme = useTheme();
   return (
@@ -80,10 +92,18 @@ function AppStack() {
         contentStyle: { backgroundColor: theme.background },
       }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Pantry' }} />
-      <Stack.Screen name="item/[id]" options={{ title: 'Item' }} />
-      <Stack.Screen name="add" options={{ title: 'Add to pantry', presentation: 'modal' }} />
+      <Stack.Screen name="item/[id]" options={{ title: '', headerBackButtonDisplayMode: 'minimal' }} />
+      <Stack.Screen name="shelf/[shelf]" options={{ title: '', headerBackButtonDisplayMode: 'minimal' }} />
+      <Stack.Screen name="recipe/[id]" options={{ title: '', headerBackButtonDisplayMode: 'minimal' }} />
+      <Stack.Screen name="edit/[id]" options={{ title: 'Edit item', presentation: 'modal', headerLeft: cancelButton }} />
+      <Stack.Screen name="add" options={{ title: 'Add to pantry', presentation: 'modal', headerLeft: cancelButton }} />
       <Stack.Screen name="account" options={{ title: 'Account' }} />
       <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
     </Stack>
   );
 }
+
+const styles = StyleSheet.create({
+  // Android puts the title right after the button.
+  cancel: { paddingRight: Platform.OS === 'android' ? Spacing.md : 0 },
+});
